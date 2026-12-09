@@ -25,11 +25,25 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     llm_generation_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"
+    # Must match the pgvector column width in alembic/versions/0001_initial_schema.py
+    # (see ADR 0003/0007) - text-embedding-3-small's native dimension.
+    embedding_dimension: int = 1536
 
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.15
 
     policies_dir: Path = _DEFAULT_POLICIES_DIR
+
+    # "in_memory" (Phase 1 baseline, no DB needed - used by default in tests)
+    # or "pgvector" (Phase 2 persistent hybrid retrieval - the production
+    # default, requires DATABASE_URL and an already-migrated, ingested DB).
+    retrieval_mode: str = "pgvector"
+    # Host port 5433, not 5432: this machine runs an unrelated native
+    # Postgres on 5432 for other projects - our docker-compose Postgres is
+    # mapped to 5433 on the host to avoid colliding with it. Inside the
+    # docker-compose network, the api container reaches it as
+    # postgres:5432 (see docker-compose.yml's DATABASE_URL override).
+    database_url: str = "postgresql+psycopg://rag_user:rag_password@localhost:5433/rag_eval"
 
 
 def get_settings() -> Settings:

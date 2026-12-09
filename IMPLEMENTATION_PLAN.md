@@ -73,6 +73,8 @@ Full phase roadmap for the Enterprise RAG Evaluation & Observability Platform. E
 
 **Scope:** Celery app + worker (`app/workers/`); transactional outbox (ADR 0005); outbox relay process; idempotent evaluation tasks (keyed by request id + evaluator version); retry with bounded backoff; dead-letter/failed-job visibility.
 
+**Deployment scope (clarified during Phase 2):** the worker only needs to run locally, via `docker compose` alongside Redis and Postgres - this project is a portfolio/learning POC, not a production service, and nothing in it needs to run on a real server. The point of this phase is to *demonstrate* the outbox + idempotent-retry architecture working correctly (the acceptance criteria below), not to operate it continuously anywhere. This is consistent with Phase 9 already treating any actual cloud deployment as optional and requiring explicit approval before spend.
+
 **Acceptance criteria:**
 - A `/rag/ask` request results in an outbox row in the same transaction; killing the relay mid-flight and restarting it does not lose or double-process the event (tested).
 - Redelivering a Celery task for an already-scored request does not create duplicate `EVALUATION_SCORES` rows.

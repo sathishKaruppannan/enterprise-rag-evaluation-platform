@@ -1,0 +1,64 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.6-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag_password}
+      POSTGRES_DB: ${POSTGRES_DB:-rag_eval}
+    ports:
+      # Host port 5433, not 5432 - this machine already runs an unrelated
+      # native Postgres on 5432 for other projects; we don't touch that.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rag_user} -d ${POSTGRES_DB:-rag_eval}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/${POSTGRES_DB:-rag_eval}
+      REDIS_URL: redis://redis:6379/0
+      RETRIEVAL_MODE: ${RETRIEVAL_MODE:-pgvector}
+      PROVIDER_MODE: ${PROVIDER_MODE:-auto}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      RAG_API_KEY: ${RAG_API_KEY:-dev-local-key}
+      # Settings.policies_dir is computed relative to the backend package's
+      # own location, which differs between local dev (repo_root/data) and
+      # this image's layout (WORKDIR /app, data mounted at /app/data) -
+      # override explicitly rather than relying on the computed default.
+      POLICIES_DIR: /app/data/policies
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

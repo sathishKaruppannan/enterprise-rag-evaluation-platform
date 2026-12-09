@@ -5,15 +5,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.health import router as health_router
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
+from app.database.session import create_db_engine, create_session_factory
 from app.providers.base import EmbeddingProvider, LLMProvider
 from app.providers.mock_provider import MockEmbeddingProvider, MockLLMProvider
+from app.rag.retrieval.base import Retriever
 from app.rag.retrieval.in_memory import InMemoryRetriever
+from app.rag.retrieval.pgvector_retriever import PgVectorHybridRetriever
 from app.services.rag_service import RagService
 
 logger = logging.getLogger(__name__)
@@ -23,7 +27,7 @@ def _build_providers(settings: Settings) -> tuple[EmbeddingProvider, LLMProvider
     mode = settings.provider_mode
     if mode == "mock":
         logger.info("PROVIDER_MODE=mock - using deterministic, network-free providers.")
-        return MockEmbeddingProvider(), MockLLMProvider()
+        return MockEmbeddingProvider(dim=settings.embedding_dimension), MockLLMProvider()
 
     if mode == "openai":
         if not settings.openai_api_key:
@@ -40,7 +44,7 @@ def _build_providers(settings: Settings) -> tuple[EmbeddingProvider, LLMProvider
         "OPENAI_API_KEY not set - falling back to mock providers. "
         "Responses are NOT live LLM output; see CLAUDE.md on mocked vs. live evidence."
     )
-    return MockEmbeddingProvider(), MockLLMProvider()
+    return MockEmbeddingProvider(dim=settings.embedding_dimension), MockLLMProvider()
 
 
 def _openai_providers(settings: Settings) -> tuple[EmbeddingProvider, LLMProvider]:
@@ -60,6 +64,31 @@ def _openai_providers(settings: Settings) -> tuple[EmbeddingProvider, LLMProvide
     )
 
 
+def _build_retriever(
+    settings: Settings,
+    embedding_provider: EmbeddingProvider,
+    session_factory: sessionmaker[Session],
+) -> Retriever:
+    if settings.retrieval_mode == "in_memory":
+        retriever = InMemoryRetriever(embedding_provider)
+        chunk_count = retriever.load_corpus(settings.policies_dir)
+        logger.info(
+            "RETRIEVAL_MODE=in_memory - loaded %d active chunks from %s",
+            chunk_count,
+            settings.policies_dir,
+        )
+        return retriever
+
+    if settings.retrieval_mode == "pgvector":
+        logger.info(
+            "RETRIEVAL_MODE=pgvector - using persistent hybrid retrieval "
+            "(requires the schema to be migrated and the corpus ingested separately)."
+        )
+        return PgVectorHybridRetriever(session_factory, embedding_provider)
+
+    raise RuntimeError(f"Unknown RETRIEVAL_MODE: {settings.retrieval_mode!r}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -67,18 +96,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     embedding_provider, llm_provider = _build_providers(settings)
 
-    retriever = InMemoryRetriever(embedding_provider)
-    chunk_count = retriever.load_corpus(settings.policies_dir)
-    logger.info("Loaded %d active chunks from %s", chunk_count, settings.policies_dir)
+    engine = create_db_engine(settings.database_url)
+    session_factory = create_session_factory(engine)
 
     app.state.settings = settings
+    app.state.embedding_provider = embedding_provider
+    app.state.db_session_factory = session_factory
     app.state.rag_service = RagService(
-        retriever,
+        _build_retriever(settings, embedding_provider, session_factory),
         llm_provider,
         top_k=settings.retrieval_top_k,
         min_score=settings.retrieval_min_score,
     )
     yield
+    engine.dispose()
 
 
 def create_app() -> FastAPI:

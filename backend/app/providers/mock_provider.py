@@ -52,10 +52,19 @@ def _hash_embedding(text: str, dim: int = _VECTOR_DIM) -> list[float]:
 
 
 class MockEmbeddingProvider:
+    """`dim` must match the pgvector column width when used against the
+    persistent retriever (`settings.embedding_dimension`, default 1536, to
+    stay interchangeable with a live `text-embedding-3-small`). The Phase 1
+    in-memory retriever doesn't have that constraint, so it can use any dim.
+    """
+
     model_name = "mock-hashing-embedding-v1"
 
+    def __init__(self, dim: int = _VECTOR_DIM) -> None:
+        self._dim = dim
+
     def embed(self, texts: list[str]) -> list[list[float]]:
-        return [_hash_embedding(text) for text in texts]
+        return [_hash_embedding(text, dim=self._dim) for text in texts]
 
 
 class MockLLMProvider:
@@ -78,7 +87,9 @@ class MockLLMProvider:
             )
         top = context[0]
         body_lines = [
-            line for line in top.chunk.text.strip().splitlines() if not line.startswith("#")
+            line
+            for line in top.chunk.text.strip().splitlines()
+            if line.strip() and not line.startswith("#")
         ]
         snippet = (body_lines[0] if body_lines else top.chunk.text.strip())[:300]
         return LLMStructuredAnswer(

@@ -31,7 +31,11 @@ The assistant answers policy questions only. It never makes or implies final len
 
 ## Current state
 
-See `PROJECT_STATUS.md`. As of this writing: **Phase 1 (Baseline RAG Application) implemented; live OpenAI smoke test pending credentials; Phase 2 not started.**
+See `PROJECT_STATUS.md`. As of this writing: **Phase 2 (Persistent RAG and Document Management) implemented and verified against real Postgres/pgvector via Docker Compose; live OpenAI smoke test still pending credentials; Phase 3 not started.**
+
+## Deployment scope
+
+This is a portfolio/learning POC, not a production service - nothing in it needs to run on a real server. Docker Compose (local) is the primary, and for most phases the *only*, target. Any actual cloud deployment (Phase 9's optional Terraform/AWS ECS) requires explicit user approval before any spend, same as CLAUDE.md rule 7. When a phase's purpose is to demonstrate an architecture pattern (e.g. Phase 5's outbox + idempotent retry), "demonstrate it works locally" is the acceptance bar, not "operate it continuously somewhere."
 
 ## Repository map
 

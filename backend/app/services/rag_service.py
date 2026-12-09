@@ -4,20 +4,22 @@ import uuid
 
 from app.providers.base import LLMProvider
 from app.rag.generation.generator import GroundedAnswerGenerator
-from app.rag.retrieval.in_memory import InMemoryRetriever
+from app.rag.retrieval.base import Retriever
 from app.schemas.rag import RagAskResponse, ResponseStatus, RetrievedChunkView
 
 
 class RagService:
     """Orchestrates retrieval -> generation -> response assembly for the
-    online request path. Evaluation (RAGAS/deterministic) is intentionally
+    online request path. Works against either retrieval backend
+    (`InMemoryRetriever` or `PgVectorHybridRetriever`) through the
+    `Retriever` protocol - evaluation (RAGAS/deterministic) is intentionally
     not invoked here - it runs asynchronously from Phase 3/5 onward so
     ordinary requests never wait on it (ADR 0005).
     """
 
     def __init__(
         self,
-        retriever: InMemoryRetriever,
+        retriever: Retriever,
         llm_provider: LLMProvider,
         *,
         top_k: int,

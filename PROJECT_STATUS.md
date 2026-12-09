@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 2026-12-09
-**Current phase:** Phase 1 — Baseline RAG Application — **implemented; one item (live OpenAI smoke test) pending credentials**
+**Current phase:** Phase 2 — Persistent RAG and Document Management — **implemented; live OpenAI smoke test still pending credentials**
 
 ## Phase Progress
 
@@ -9,7 +9,7 @@
 |---|---|
 | 0 — Planning and Architecture | Done |
 | 1 — Baseline RAG Application | Implemented — mocked path fully verified; live OpenAI path not yet smoke-tested (no API key available) |
-| 2 — Persistent RAG and Document Management | Not started |
+| 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; mocked embeddings only |
 | 3 — Evaluation Framework | Not started |
 | 4 — Observability | Not started |
 | 5 — Asynchronous Evaluation | Not started |
@@ -20,11 +20,11 @@
 
 ## Definition of Done Checklist (spec §18)
 
-- [x] 1. Application starts locally using documented commands. *(backend only; `uv run uvicorn app.main:app`)*
-- [ ] 2. Docker Compose starts required infrastructure. *(Phase 2 — Postgres/Redis not yet introduced)*
-- [~] 3. Synthetic policy documents can be ingested. *(loaded into memory at startup; full ingestion pipeline with DB persistence/dedup/versioning is Phase 2)*
-- [~] 4. Users can ask questions and receive grounded answers with validated citations. *(verified with mock providers; live OpenAI path not yet smoke-tested)*
-- [ ] 5. PostgreSQL persists request and evaluation data.
+- [x] 1. Application starts locally using documented commands. *(`docker compose up -d --build`, or backend-only via `uv run uvicorn`)*
+- [x] 2. Docker Compose starts required infrastructure. *(postgres + redis + api, all with healthchecks, verified from a clean `docker compose down -v`)*
+- [x] 3. Synthetic policy documents can be ingested. *(persistent, idempotent, content-hash-deduped via `POST /api/v1/documents` or `scripts/ingest_documents.py`; PDF/JSON formats from spec FR-01 deferred - see Known Limitations)*
+- [~] 4. Users can ask questions and receive grounded answers with validated citations. *(verified with mock providers over both retrieval backends; live OpenAI path not yet smoke-tested)*
+- [~] 5. PostgreSQL persists request and evaluation data. *(persists documents/versions/chunks; request/evaluation logging itself is Phase 3+ scope)*
 - [ ] 6. RAGAS evaluation can execute with valid provider credentials.
 - [ ] 7. Deterministic evaluation works without external AI credentials. *(citation-grounding validation exists as a guardrail, not yet the full deterministic-metrics framework from FR-06)*
 - [ ] 8. LangSmith integration implemented and tested.
@@ -34,11 +34,11 @@
 - [ ] 12. Experiments can compare RAG configurations.
 - [ ] 13. Regression checks can block degraded candidates.
 - [ ] 14. Dashboard displays actual persisted results.
-- [ ] 15. Security boundaries are enforced and tested. *(Phase 1 auth stub only — X-API-Key; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 15/15 passing; frontend doesn't exist yet)*
+- [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
+- [~] 16. Automated tests pass. *(backend: 27/27 passing with Postgres up, 15/27 passing + 12 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [~] 19. Execution evidence is reproducible. *(one mocked smoke test recorded; live evidence pending credentials)*
+- [~] 19. Execution evidence is reproducible. *(two mocked smoke tests recorded, Phase 1 and Phase 2; live evidence pending credentials)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -78,22 +78,61 @@ Key decisions made this phase:
 - The in-memory retriever only loads `status: active` documents; superseded/conflicting versions
   exist in the corpus now (for later evaluation phases) but are excluded from Phase 1 retrieval.
 
-## Known Limitations (as of Phase 1)
+## Phase 2 Summary
 
-- The live OpenAI code path (`app/providers/openai_provider.py`) has not been smoke-tested against
-  the real API — no `OPENAI_API_KEY` was available in the environment that built this phase. The
-  app defaults safely to mock providers in this case and logs a warning; it does not silently
-  pretend to be live.
-- Retrieval is in-memory only; nothing persists across a restart (Phase 2 introduces PostgreSQL +
-  pgvector).
-- No conflicting-evidence detection yet — the superseded `CREDIT-001` v1.0 document is simply
-  excluded from the Phase 1 index rather than being used to produce a `conflicting_evidence`
-  response; that requires the metadata-aware filtering built in Phase 2/3.
+Delivered: `docker-compose.yml` (postgres/pgvector, redis, api, all with healthchecks) and
+`backend/Dockerfile` (non-root user, multi-stage `uv` build); SQLAlchemy 2.x models
+(`app/database/models.py`: `Document`→`DocumentVersion`→`DocumentChunk`, `Embeddings` collapsed
+into a column per ADR 0002/0007) and Alembic migration `0001_initial_schema.py` (creates the
+`vector` extension, an HNSW index for semantic search, a GIN full-text index for keyword search);
+document parsing/hashing shared between the Phase 1 in-memory retriever and the new ingestion
+pipeline (`app/rag/ingestion/parser.py`, `app/rag/chunking/sectioning.py`); `DocumentIngestionService`
+(idempotent, content-hash-deduped ingest/reindex/deactivate, `app/services/document_service.py`);
+repository query layer with eligibility filtering by status/dates/access-classification
+(`app/repositories/document_repository.py`); `PgVectorHybridRetriever` merging pgvector semantic
+search and PostgreSQL full-text keyword search via Reciprocal Rank Fusion
+(`app/rag/retrieval/pgvector_retriever.py`); both retrievers now share a `Retriever` protocol
+(`app/rag/retrieval/base.py`) so `RagService` works against either, selected via `RETRIEVAL_MODE`
+(default `pgvector`; Phase 1 tests force `in_memory` and stay fully infra-free); document
+management endpoints (`POST/GET /api/v1/documents`, `GET/{id}`, `POST /{id}/reindex`,
+`POST /{id}/deactivate`); `scripts/ingest_documents.py` CLI; 12 new tests (27 total), all skipping
+cleanly rather than failing when Postgres isn't reachable; ADR 0007; two bugs found and fixed via
+real `docker compose` testing rather than assumption (`evidence/phase-2-pgvector-smoke-test.md`
+has the details: a container-vs-local path mismatch for `policies_dir`, and a mock-provider
+snippet-extraction bug that produced an empty answer for a specific chunk shape).
+
+Key decisions made this phase:
+- Schema is scoped to what Phase 2 actually needs (`documents`/`document_versions`/
+  `document_chunks`) rather than building the full conceptual ER diagram's tables ahead of the
+  phases that use them (`RAG_REQUESTS`, `EVALUATION_*`, etc.) - see the note in `models.py`.
+- Hybrid retrieval merges by Reciprocal Rank Fusion, not a weighted score blend, because cosine
+  distance and `ts_rank` aren't on comparable scales (ADR 0007).
+- A provisional `max_access_classification` parameter proves the retrieval layer itself can
+  enforce an authorization boundary (tested: a RESTRICTED lending-partner document is excluded
+  from a PUBLIC-cleared query, and confirmed still findable at RESTRICTED clearance so the
+  exclusion assertion isn't vacuous) - this is not full RBAC, which is Phase 8.
+- `MockEmbeddingProvider` takes `dim` as a constructor argument (default unchanged for Phase 1)
+  specifically so it can stand in for pgvector's fixed-width column (1536, matching
+  `text-embedding-3-small`) in Phase 2+ without a second mock implementation.
+
+## Known Limitations (as of Phase 2)
+
+- The live OpenAI code path has still not been smoke-tested against the real API — no
+  `OPENAI_API_KEY` was available in the environment that built these phases.
+- Document ingestion parses Markdown/TXT with YAML frontmatter only; PDF and JSON (spec FR-01)
+  are deferred until real documents in those formats exist in the corpus, rather than shipping
+  untested format handlers.
+- No conflicting-evidence detection yet — the superseded `CREDIT-001` v1.0 document is ingested
+  and stored, but retrieval's eligibility filter (`status = 'active'`) simply excludes it rather
+  than using it to produce a `conflicting_evidence` response; that's a Phase 3 evaluation-adjacent
+  concern once there's a case that needs it.
+- The access-classification ceiling is a single explicit retrieval-layer parameter, not wired to
+  authenticated identity/roles yet (`/rag/ask` doesn't expose it) - full RBAC is Phase 8.
 - Dependency versions in ADR 0003 are current as of Dec 2026 research; will be re-verified again
   when Phase 3/4 add RAGAS/LangSmith/Langfuse to the dependency set.
 
 ## Next Step
 
-Phase 2 (Persistent RAG and Document Management) is scoped in `IMPLEMENTATION_PLAN.md` but not
-started. Awaiting direction on whether to proceed, and whether to run a live OpenAI smoke test
-first (requires the user to supply an `OPENAI_API_KEY`).
+Phase 3 (Evaluation Framework: golden dataset, RAGAS integration, deterministic metrics) is
+scoped in `IMPLEMENTATION_PLAN.md` but not started. Awaiting direction on whether to proceed, and
+whether to run a live OpenAI smoke test first (requires the user to supply an `OPENAI_API_KEY`).

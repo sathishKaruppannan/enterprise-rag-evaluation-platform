@@ -1,10 +1,12 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 1 (Baseline RAG Application) implemented.** In-memory retrieval + grounded
-generation with validated citations work end-to-end, backed by a 17-document synthetic
-underwriting corpus, behind either deterministic mock providers (default, no credentials) or
-live OpenAI providers. Persistence, evaluation, observability, async workers, and the dashboard
-are not yet built - see `PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
+**Status: Phase 2 (Persistent RAG and Document Management) implemented.** Grounded generation with
+validated citations runs over a 17-document synthetic underwriting corpus, against either real
+PostgreSQL + pgvector hybrid retrieval (semantic + keyword, Reciprocal Rank Fusion) or the Phase 1
+in-memory baseline, behind either deterministic mock providers (default, no credentials) or live
+OpenAI providers. Verified end-to-end through the actual `docker compose` stack, not just unit
+tests - see `evidence/phase-2-pgvector-smoke-test.md`. Evaluation, observability, async workers,
+and the dashboard are not yet built - see `PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
 
 ## Purpose
 
@@ -52,15 +54,17 @@ Each top-level folder has its own `README.md` mapping subfolders to the phase th
 ## Local Setup
 
 ```bash
-cd backend
-uv sync
-uv run uvicorn app.main:app --reload --port 8000
+docker compose up -d --build
+docker compose exec api alembic upgrade head
+curl -X POST http://localhost:8000/api/v1/documents -H "X-API-Key: dev-local-key"
+curl -X POST http://localhost:8000/api/v1/rag/ask -H "Content-Type: application/json" \
+  -H "X-API-Key: dev-local-key" -d '{"question": "Can an inactive dealer submit a loan application?"}'
 ```
 
-Runs with zero external credentials (deterministic mock providers) by default. See
-`backend/README.md` for the full quickstart, test commands, and how to switch to live OpenAI
-providers. Persistent storage, Docker Compose, and the frontend are not yet implemented
-(Phase 2+).
+Runs with zero external credentials (deterministic mock providers) by default - PostgreSQL/Redis
+are the only required infrastructure, both via Docker Compose. See `backend/README.md` for the
+backend-only quickstart (no Docker, point at your own Postgres), test commands, and how to switch
+to live OpenAI providers. The frontend is not yet implemented (Phase 7+).
 
 ## Status / Roadmap
 
@@ -68,11 +72,12 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 
 ## Known Limitations
 
-Phase 1 only: retrieval is in-memory (no persistence across restarts), there is no database, no
-evaluation framework, no observability integration, and no frontend. The live-OpenAI code path
-has not yet been smoke-tested against a real API key (requires credentials not available in the
-development environment that built this phase) - see `PROJECT_STATUS.md` for what is and isn't
-verified. All forthcoming phases are tracked honestly there rather than claimed ahead of being true.
+No evaluation framework, no observability integration, no async workers, and no frontend yet.
+Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are
+deferred until real documents in those formats exist. The live-OpenAI code path has not yet been
+smoke-tested against a real API key (requires credentials not available in the development
+environment that built these phases) - see `PROJECT_STATUS.md` for what is and isn't verified.
+All forthcoming phases are tracked honestly there rather than claimed ahead of being true.
 
 ## License
 

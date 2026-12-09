@@ -3,65 +3,18 @@ into memory and ranks chunks by cosine similarity against the query
 embedding. Replaced as the primary retrieval path by pgvector + hybrid
 search in Phase 2 (see ADR 0002); this keeps its role afterward as the fast
 local/offline fallback, not as the production retrieval path.
-
-Chunking here is a simple markdown-header split - configurable chunk
-size/overlap strategies belong to `app/rag/chunking/` in Phase 2.
 """
 
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
-from typing import Any
 
-import yaml
-
-from app.domain.models import (
-    AccessClassification,
-    Chunk,
-    DocumentMetadata,
-    DocumentStatus,
-    RetrievedChunk,
-)
+from app.domain.models import Chunk, DocumentStatus, RetrievedChunk
 from app.providers.base import EmbeddingProvider
-
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.DOTALL)
-
-
-def _as_date(value: Any) -> date:
-    return value if isinstance(value, date) else date.fromisoformat(str(value))
-
-
-def _parse_document(path: Path) -> tuple[DocumentMetadata, str]:
-    raw = path.read_text(encoding="utf-8")
-    match = _FRONTMATTER_RE.match(raw)
-    if not match:
-        raise ValueError(f"{path} is missing YAML frontmatter")
-    front_matter, body = match.group(1), match.group(2)
-    data = yaml.safe_load(front_matter)
-
-    expiration = data.get("expiration_date")
-    metadata = DocumentMetadata(
-        document_id=data["document_id"],
-        title=data["title"],
-        policy_category=data["policy_category"],
-        policy_version=str(data["policy_version"]),
-        effective_date=_as_date(data["effective_date"]),
-        expiration_date=None if expiration in (None, "null") else _as_date(expiration),
-        lending_partner=data.get("lending_partner") or None,
-        access_classification=AccessClassification(data["access_classification"]),
-        status=DocumentStatus(data["status"]),
-        source_filename=path.name,
-    )
-    return metadata, body.strip()
-
-
-def _split_into_sections(body: str) -> list[str]:
-    sections = re.split(r"\n(?=## )", body)
-    return [section.strip() for section in sections if section.strip()]
+from app.rag.chunking.sectioning import split_into_sections
+from app.rag.ingestion.parser import iter_corpus_files, parse_document
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -90,15 +43,15 @@ class InMemoryRetriever:
 
     def load_corpus(self, documents_dir: Path) -> int:
         chunks: list[Chunk] = []
-        for path in sorted(Path(documents_dir).glob("*.md")):
-            metadata, body = _parse_document(path)
+        for path in iter_corpus_files(documents_dir):
+            metadata, body, _content_hash = parse_document(path)
             if metadata.status is not DocumentStatus.ACTIVE:
                 # Superseded/draft documents exist in data/policies for later
                 # evaluation scenarios (FR-01); Phase 1 retrieval only serves
                 # the current, active policy set. Version-aware filtering by
                 # effective date is a Phase 2 concern (ADR 0002).
                 continue
-            for i, section in enumerate(_split_into_sections(body)):
+            for i, section in enumerate(split_into_sections(body)):
                 chunks.append(
                     Chunk(
                         chunk_id=f"{metadata.document_id}-C{i + 1:02d}",
