@@ -31,7 +31,7 @@ The assistant answers policy questions only. It never makes or implies final len
 
 ## Current state
 
-See `PROJECT_STATUS.md`. As of this writing: **Phase 0 (Planning and Architecture) complete; Phase 1 not started.**
+See `PROJECT_STATUS.md`. As of this writing: **Phase 1 (Baseline RAG Application) implemented; live OpenAI smoke test pending credentials; Phase 2 not started.**
 
 ## Repository map
 

@@ -1,7 +1,43 @@
 # Backend
 
 FastAPI application implementing the RAG pipeline, evaluation framework, and background workers.
-Status: **scaffolded in Phase 0, no code yet.** `pyproject.toml`, `uv.lock`, and the FastAPI app itself land in Phase 1.
+Status: **Phase 1 (Baseline RAG Application) implemented.** In-memory retrieval + grounded
+generation work end-to-end with either mock providers (no credentials needed) or live OpenAI
+providers. Persistence (Postgres/pgvector), evaluation, observability, async workers, and the
+frontend are not yet implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
+
+## Quickstart
+
+```bash
+cd backend
+uv sync                 # installs locked dependencies into .venv (Python 3.12)
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Without `OPENAI_API_KEY` set, the app logs a warning and runs entirely on deterministic mock
+providers (`PROVIDER_MODE=auto`, the default) - no external account or cost required. To use the
+real OpenAI API instead, copy `../.env.example` to `../.env` (or export the vars) and set
+`OPENAI_API_KEY`.
+
+```bash
+curl http://localhost:8000/health/live
+
+curl -X POST http://localhost:8000/api/v1/rag/ask \
+  -H "Content-Type: application/json" -H "X-API-Key: dev-local-key" \
+  -d '{"question": "Can an inactive dealer submit a loan application?"}'
+```
+
+`X-API-Key` must match `RAG_API_KEY` (default `dev-local-key`) - this is the Phase 1 auth stub;
+full RBAC lands in Phase 8.
+
+## Running tests
+
+```bash
+uv run pytest          # 15 tests, all network-free (forces PROVIDER_MODE=mock)
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy app
+```
 
 ## Module map
 

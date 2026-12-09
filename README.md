@@ -1,6 +1,10 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 0 — planning and architecture complete. Application code has not been written yet (starts Phase 1).**
+**Status: Phase 1 (Baseline RAG Application) implemented.** In-memory retrieval + grounded
+generation with validated citations work end-to-end, backed by a 17-document synthetic
+underwriting corpus, behind either deterministic mock providers (default, no credentials) or
+live OpenAI providers. Persistence, evaluation, observability, async workers, and the dashboard
+are not yet built - see `PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
 
 ## Purpose
 
@@ -47,7 +51,16 @@ Each top-level folder has its own `README.md` mapping subfolders to the phase th
 
 ## Local Setup
 
-Not yet runnable — Phase 1 introduces `backend/pyproject.toml`/`uv.lock` and the first FastAPI endpoints. This section will be filled in with real, tested commands as each piece lands; it will never claim a command works without having run it.
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Runs with zero external credentials (deterministic mock providers) by default. See
+`backend/README.md` for the full quickstart, test commands, and how to switch to live OpenAI
+providers. Persistent storage, Docker Compose, and the frontend are not yet implemented
+(Phase 2+).
 
 ## Status / Roadmap
 
@@ -55,7 +68,11 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 
 ## Known Limitations
 
-This is Phase 0: architecture and planning only. No working application, no evaluation results, no screenshots yet — all forthcoming as phases land, tracked honestly in `PROJECT_STATUS.md` rather than claimed ahead of being true.
+Phase 1 only: retrieval is in-memory (no persistence across restarts), there is no database, no
+evaluation framework, no observability integration, and no frontend. The live-OpenAI code path
+has not yet been smoke-tested against a real API key (requires credentials not available in the
+development environment that built this phase) - see `PROJECT_STATUS.md` for what is and isn't
+verified. All forthcoming phases are tracked honestly there rather than claimed ahead of being true.
 
 ## License
 

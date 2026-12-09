@@ -1,0 +1,50 @@
+[project]
+name = "enterprise-rag-evaluation-platform"
+version = "0.1.0"
+description = "Enterprise RAG Evaluation & Observability Platform - backend"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.118,<0.119",
+    "uvicorn[standard]>=0.34,<0.35",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "openai>=3.5,<4",
+    "numpy>=2.1,<3",
+    "pyyaml>=6.0,<7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<9",
+    "pytest-asyncio>=0.24,<0.25",
+    "httpx>=0.27,<1",
+    "ruff>=0.7,<1",
+    "mypy>=1.13,<2",
+    "types-pyyaml>=6.0,<7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# B008: FastAPI's `Depends(...)`/`Security(...)` default-argument pattern is
+# the framework's documented idiom, not the mutable-default-argument bug B008
+# otherwise catches.
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
