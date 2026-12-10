@@ -1,12 +1,15 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 2 (Persistent RAG and Document Management) implemented.** Grounded generation with
-validated citations runs over a 17-document synthetic underwriting corpus, against either real
-PostgreSQL + pgvector hybrid retrieval (semantic + keyword, Reciprocal Rank Fusion) or the Phase 1
-in-memory baseline, behind either deterministic mock providers (default, no credentials) or live
-OpenAI providers. Verified end-to-end through the actual `docker compose` stack, not just unit
-tests - see `evidence/phase-2-pgvector-smoke-test.md`. Evaluation, observability, async workers,
-and the dashboard are not yet built - see `PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
+**Status: Phase 3 (Evaluation Framework) implemented.** Grounded generation with validated
+citations runs over a 17-document synthetic underwriting corpus, against either real PostgreSQL +
+pgvector hybrid retrieval or the Phase 1 in-memory baseline, behind either deterministic mock
+providers (default, no credentials) or live OpenAI providers. A 100-case golden evaluation dataset
+is scored by a full deterministic-metrics suite (Precision/Recall@K, MRR, nDCG, citation validity,
+claim coverage, abstention accuracy) and by a RAGAS v0.4 adapter (wired and unit-tested, not yet
+run against a real LLM). Verified end-to-end through the actual `docker compose` stack and the
+real dataset, not just unit tests - see `evidence/phase-3-evaluation-smoke-test.md`. Observability,
+async workers, and the dashboard are not yet built - see `PROJECT_STATUS.md` and
+`IMPLEMENTATION_PLAN.md`.
 
 ## Purpose
 
@@ -72,12 +75,14 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 
 ## Known Limitations
 
-No evaluation framework, no observability integration, no async workers, and no frontend yet.
-Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are
-deferred until real documents in those formats exist. The live-OpenAI code path has not yet been
-smoke-tested against a real API key (requires credentials not available in the development
-environment that built these phases) - see `PROJECT_STATUS.md` for what is and isn't verified.
-All forthcoming phases are tracked honestly there rather than claimed ahead of being true.
+No observability integration, no async workers, and no frontend yet. RAGAS is wired but has never
+scored a live LLM call - no API key was available in the environment that built this project so
+far. Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are
+deferred until real documents in those formats exist. Deterministic claim-coverage metrics use
+literal substring matching and can't distinguish a claim from its negation (see
+`docs/learning/deterministic-metrics.md`). See `PROJECT_STATUS.md` for the full, continuously
+updated list of what is and isn't verified - forthcoming phases are tracked there honestly rather
+than claimed ahead of being true.
 
 ## License
 

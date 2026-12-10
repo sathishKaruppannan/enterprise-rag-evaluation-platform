@@ -31,7 +31,7 @@ The assistant answers policy questions only. It never makes or implies final len
 
 ## Current state
 
-See `PROJECT_STATUS.md`. As of this writing: **Phase 2 (Persistent RAG and Document Management) implemented and verified against real Postgres/pgvector via Docker Compose; live OpenAI smoke test still pending credentials; Phase 3 not started.**
+See `PROJECT_STATUS.md`. As of this writing: **Phase 3 (Evaluation Framework) implemented - deterministic metrics verified against the full 100-case golden dataset on real Postgres; RAGAS wired and unit-tested but not yet run live; live OpenAI/RAGAS smoke test still pending credentials; Phase 4 not started.**
 
 ## Deployment scope
 

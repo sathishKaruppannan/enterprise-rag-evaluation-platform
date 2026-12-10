@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.database.session import create_db_engine, create_session_factory
+from app.evaluation.ragas.adapter import RagasEvaluator
 from app.providers.base import EmbeddingProvider, LLMProvider
 from app.providers.mock_provider import MockEmbeddingProvider, MockLLMProvider
 from app.rag.retrieval.base import Retriever
@@ -102,6 +103,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.embedding_provider = embedding_provider
     app.state.db_session_factory = session_factory
+    app.state.ragas_evaluator = RagasEvaluator(
+        openai_api_key=settings.openai_api_key,
+        llm_model=settings.llm_evaluator_model,
+        embedding_model=settings.embedding_model,
+    )
     app.state.rag_service = RagService(
         _build_retriever(settings, embedding_provider, session_factory),
         llm_provider,

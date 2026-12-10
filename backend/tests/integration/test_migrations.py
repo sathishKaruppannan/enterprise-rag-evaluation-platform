@@ -11,12 +11,20 @@ from __future__ import annotations
 from pathlib import Path
 
 from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from alembic import command
 from app.core.config import get_settings
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _alembic_config() -> AlembicConfig:
+    cfg = AlembicConfig(str(_BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", get_settings().database_url)
+    return cfg
 
 
 def test_vector_extension_installed(pg_session_factory) -> None:
@@ -46,17 +54,15 @@ def test_expected_tables_and_columns_exist(pg_session_factory) -> None:
 
 
 def test_alembic_version_is_at_head(pg_session_factory) -> None:
+    cfg = _alembic_config()
+    expected_head = ScriptDirectory.from_config(cfg).get_current_head()
     with pg_session_factory() as session:
         version = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert version == "0001"
+    assert version == expected_head
 
 
 def test_migration_upgrade_is_idempotent(pg_session_factory) -> None:
     # Re-running `alembic upgrade head` against an already-migrated database
     # must be a safe no-op - this is exactly what happens every time the app
     # or test suite starts against a database that's already current.
-    settings = get_settings()
-    cfg = AlembicConfig(str(_BACKEND_DIR / "alembic.ini"))
-    cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", settings.database_url)
-    command.upgrade(cfg, "head")  # must not raise
+    command.upgrade(_alembic_config(), "head")  # must not raise

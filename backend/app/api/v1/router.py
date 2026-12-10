@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import documents, rag
+from app.api.v1 import documents, evaluations, rag
 
 api_router = APIRouter()
 api_router.include_router(rag.router)
 api_router.include_router(documents.router)
+api_router.include_router(evaluations.router)

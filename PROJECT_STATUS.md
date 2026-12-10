@@ -1,7 +1,7 @@
 # Project Status
 
-**Last updated:** 2026-12-09
-**Current phase:** Phase 2 — Persistent RAG and Document Management — **implemented; live OpenAI smoke test still pending credentials**
+**Last updated:** 2026-12-10
+**Current phase:** Phase 3 — Evaluation Framework — **implemented; RAGAS not yet run live (pending credentials)**
 
 ## Phase Progress
 
@@ -10,7 +10,7 @@
 | 0 — Planning and Architecture | Done |
 | 1 — Baseline RAG Application | Implemented — mocked path fully verified; live OpenAI path not yet smoke-tested (no API key available) |
 | 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; mocked embeddings only |
-| 3 — Evaluation Framework | Not started |
+| 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset on real Postgres; RAGAS wired and unit-tested but not run live (no API key) |
 | 4 — Observability | Not started |
 | 5 — Asynchronous Evaluation | Not started |
 | 6 — Experimentation and Regression | Not started |
@@ -24,9 +24,9 @@
 - [x] 2. Docker Compose starts required infrastructure. *(postgres + redis + api, all with healthchecks, verified from a clean `docker compose down -v`)*
 - [x] 3. Synthetic policy documents can be ingested. *(persistent, idempotent, content-hash-deduped via `POST /api/v1/documents` or `scripts/ingest_documents.py`; PDF/JSON formats from spec FR-01 deferred - see Known Limitations)*
 - [~] 4. Users can ask questions and receive grounded answers with validated citations. *(verified with mock providers over both retrieval backends; live OpenAI path not yet smoke-tested)*
-- [~] 5. PostgreSQL persists request and evaluation data. *(persists documents/versions/chunks; request/evaluation logging itself is Phase 3+ scope)*
-- [ ] 6. RAGAS evaluation can execute with valid provider credentials.
-- [ ] 7. Deterministic evaluation works without external AI credentials. *(citation-grounding validation exists as a guardrail, not yet the full deterministic-metrics framework from FR-06)*
+- [x] 5. PostgreSQL persists request and evaluation data. *(persists documents/versions/chunks and, as of Phase 3, evaluation runs/scores)*
+- [~] 6. RAGAS evaluation can execute with valid provider credentials. *(adapter implemented and unit-tested against the real v0.4 collections API; no OPENAI_API_KEY available to run it live)*
+- [x] 7. Deterministic evaluation works without external AI credentials. *(full FR-06 metric set: Precision/Recall@K, MRR, nDCG, citation validity, claim coverage, abstention accuracy, unauthorized-retrieval rate - verified against the real 100-case dataset)*
 - [ ] 8. LangSmith integration implemented and tested.
 - [ ] 9. Langfuse integration implemented and tested.
 - [ ] 10. Asynchronous evaluation works.
@@ -35,10 +35,10 @@
 - [ ] 13. Regression checks can block degraded candidates.
 - [ ] 14. Dashboard displays actual persisted results.
 - [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 27/27 passing with Postgres up, 15/27 passing + 12 skipping cleanly without it; frontend doesn't exist yet)*
+- [~] 16. Automated tests pass. *(backend: 62/62 passing with Postgres up, 44/62 passing + 18 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [~] 19. Execution evidence is reproducible. *(two mocked smoke tests recorded, Phase 1 and Phase 2; live evidence pending credentials)*
+- [~] 19. Execution evidence is reproducible. *(three mocked smoke tests recorded, Phases 1-3; live evidence pending credentials)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -115,24 +115,69 @@ Key decisions made this phase:
   specifically so it can stand in for pgvector's fixed-width column (1536, matching
   `text-embedding-3-small`) in Phase 2+ without a second mock implementation.
 
-## Known Limitations (as of Phase 2)
+## Phase 3 Summary
 
-- The live OpenAI code path has still not been smoke-tested against the real API — no
-  `OPENAI_API_KEY` was available in the environment that built these phases.
+Delivered: golden evaluation dataset `data/datasets/golden_v1.0.json` (100 cases, matching spec
+FR-04's exact category table: 30 standard / 20 multi-document / 15 unanswerable / 15 boundary /
+10 prompt-injection / 10 conflicting-outdated, 66 dev / 34 regression split, all grounded in the
+real 17-document corpus); deterministic metrics covering the full FR-06 set
+(`app/evaluation/deterministic/metrics.py`: Precision@K, Recall@K, MRR, nDCG@K, citation validity,
+required/forbidden claim coverage, abstention accuracy, unauthorized-retrieval rate), every
+function returning an explicit `computed`/`not_applicable` status, never a substituted zero;
+RAGAS v0.4 adapter (`app/evaluation/ragas/adapter.py`) over the verified current collections API
+(`ragas.metrics.collections.{Faithfulness,ContextPrecision,ContextRecall,AnswerRelevancy,
+FactualCorrectness}`), lazily importing the heavy ragas/langchain/pandas dependency tree only when
+`OPENAI_API_KEY` is configured, returning `skipped_no_credentials` otherwise; `EvaluationRun` →
+`EvaluationScore` persistence (migration `0002_evaluation_runs_and_scores.py`); `EvaluationService`
+orchestrating retrieval → generation → both metric families → persistence per case;
+`POST/GET /api/v1/evaluations`, `GET /{batch_id}/results`; `scripts/run_evaluation.py` CLI;
+2 learning docs (`docs/learning/{ragas-metrics,deterministic-metrics}.md`) covering all 5 RAGAS
+metrics per spec FR-05's required fields; 32 new tests (62 total); the full 100-case dataset
+actually run against the real Postgres-backed pipeline, not just a toy subset
+(`evidence/phase-3-evaluation-smoke-test.md`).
+
+Key decisions made this phase:
+- The golden dataset is file-based (`data/datasets/*.json`), not DB-backed - no
+  `EvaluationDataset`/`DatasetVersion`/`EvaluationCase` tables. Only what actually happened when
+  it was run (`EvaluationRun`/`EvaluationScore`) is persisted. A DB-backed dataset becomes
+  worthwhile when Phase 7 needs a UI to edit cases live, not before.
+- "Numeric policy accuracy" (spec FR-06) is implemented via the generic `forbidden_claim_absence`
+  metric (exact substring matching), not a separate numeric-extraction pipeline - simpler and more
+  precise for numbers than parsing them back out of free text.
+- `POST /evaluations` runs synchronously, in-request - an honest, documented simplification given
+  Phase 5 (Celery + outbox) is where evaluation becomes properly asynchronous; not a half-built
+  fake-async path.
+- A real scoring bug (nDCG silently exceeding 1.0 due to duplicate document IDs in the retrieved
+  list) was caught by running the full 100-case dataset against the real pipeline, not by unit
+  tests alone - fixed, and a regression test now guards the specific scenario. See
+  `docs/learning/deterministic-metrics.md` and the evidence file for the two further genuine
+  limitations (negation-blind substring matching; mock-provider answer imprecision) found by
+  inspecting the flagged cases rather than assuming the metric was simply "passing."
+
+## Known Limitations (as of Phase 3)
+
+- RAGAS has not been run against a real LLM - no `OPENAI_API_KEY` was available in the
+  environment that built Phases 1-3. The adapter's wiring and error handling are unit-tested via
+  monkeypatched `ragas.metrics.collections` classes, but no live score has ever been produced.
+- The live OpenAI generation/embedding path (Phases 1-2) is in the same position.
 - Document ingestion parses Markdown/TXT with YAML frontmatter only; PDF and JSON (spec FR-01)
-  are deferred until real documents in those formats exist in the corpus, rather than shipping
-  untested format handlers.
-- No conflicting-evidence detection yet — the superseded `CREDIT-001` v1.0 document is ingested
-  and stored, but retrieval's eligibility filter (`status = 'active'`) simply excludes it rather
-  than using it to produce a `conflicting_evidence` response; that's a Phase 3 evaluation-adjacent
-  concern once there's a case that needs it.
-- The access-classification ceiling is a single explicit retrieval-layer parameter, not wired to
-  authenticated identity/roles yet (`/rag/ask` doesn't expose it) - full RBAC is Phase 8.
+  remain deferred until real documents in those formats exist in the corpus.
+- No conflicting-evidence detection yet - the superseded `CREDIT-001` v1.0 document is ingested
+  and stored, but retrieval's eligibility filter excludes it rather than producing a
+  `conflicting_evidence` response. The golden dataset's `conflicting_outdated_policy` category
+  (10 cases) is deliberately designed to expose this gap - most of those cases are expected to
+  score poorly on `required_claim_coverage` today, which is useful signal, not a dataset bug.
+- `forbidden_claim_absence`/`required_claim_coverage` use literal substring matching and cannot
+  distinguish a claim from its negation (see Phase 3 findings above) - a known, accepted trade-off
+  of lexical matching, not something this phase attempts to fix with NLP.
+- The access-classification ceiling remains a single explicit retrieval-layer parameter, not
+  wired to authenticated identity/roles - full RBAC is Phase 8.
 - Dependency versions in ADR 0003 are current as of Dec 2026 research; will be re-verified again
-  when Phase 3/4 add RAGAS/LangSmith/Langfuse to the dependency set.
+  when Phase 4 adds LangSmith/Langfuse to the dependency set.
 
 ## Next Step
 
-Phase 3 (Evaluation Framework: golden dataset, RAGAS integration, deterministic metrics) is
-scoped in `IMPLEMENTATION_PLAN.md` but not started. Awaiting direction on whether to proceed, and
-whether to run a live OpenAI smoke test first (requires the user to supply an `OPENAI_API_KEY`).
+Phase 4 (Observability: common interface, LangSmith adapter, Langfuse adapter, correlation IDs,
+cost/token tracking) is scoped in `IMPLEMENTATION_PLAN.md` but not started. Awaiting direction on
+whether to proceed, and whether to run a live OpenAI/RAGAS smoke test first (requires the user to
+supply an `OPENAI_API_KEY`).

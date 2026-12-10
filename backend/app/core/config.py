@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _BACKEND_DIR.parent
 _DEFAULT_POLICIES_DIR = _REPO_ROOT / "data" / "policies"
+_DEFAULT_DATASETS_DIR = _REPO_ROOT / "data" / "datasets"
 
 
 class Settings(BaseSettings):
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
 
     openai_api_key: str | None = None
     llm_generation_model: str = "gpt-4o-mini"
+    llm_evaluator_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"
     # Must match the pgvector column width in alembic/versions/0001_initial_schema.py
     # (see ADR 0003/0007) - text-embedding-3-small's native dimension.
@@ -33,6 +35,7 @@ class Settings(BaseSettings):
     retrieval_min_score: float = 0.15
 
     policies_dir: Path = _DEFAULT_POLICIES_DIR
+    datasets_dir: Path = _DEFAULT_DATASETS_DIR
 
     # "in_memory" (Phase 1 baseline, no DB needed - used by default in tests)
     # or "pgvector" (Phase 2 persistent hybrid retrieval - the production

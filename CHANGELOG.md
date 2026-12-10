@@ -4,6 +4,14 @@ All notable changes to this project are recorded here, newest first.
 
 ## [Unreleased]
 
+### Phase 3 — Evaluation Framework (2026-12-10)
+- Golden evaluation dataset `data/datasets/golden_v1.0.json`: 100 cases matching spec FR-04's category table exactly (30/20/15/15/10/10), 66 dev / 34 regression split.
+- Deterministic metrics (`app/evaluation/deterministic/metrics.py`): Precision@K, Recall@K, MRR, nDCG@K, citation validity, required/forbidden claim coverage, abstention accuracy, unauthorized-retrieval rate - every function returns an explicit `computed`/`not_applicable` status.
+- RAGAS v0.4 adapter (`app/evaluation/ragas/adapter.py`) over the verified collections API, lazily importing the heavy dependency tree only with credentials; `skipped_no_credentials` otherwise, never a fabricated score.
+- `EvaluationRun` → `EvaluationScore` persistence (migration `0002`); `EvaluationService`; `POST/GET /api/v1/evaluations`, `GET /{batch_id}/results`; `scripts/run_evaluation.py`.
+- Learning docs for all 5 RAGAS metrics and the deterministic metrics, per spec FR-05.
+- 32 new tests (62 total). Full 100-case dataset run against the real Postgres-backed pipeline; a real scoring bug (nDCG exceeding 1.0 from duplicate document IDs) found and fixed in the process, plus two documented metric/mock-provider limitations - see `evidence/phase-3-evaluation-smoke-test.md`.
+
 ### Phase 2 — Persistent RAG and Document Management (2026-12-09)
 - `docker-compose.yml` (postgres/pgvector, redis, api) + `backend/Dockerfile`.
 - SQLAlchemy 2.x models and Alembic migration `0001_initial_schema.py` (documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes).

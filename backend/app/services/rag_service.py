@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+from app.domain.models import RetrievedChunk
 from app.providers.base import LLMProvider
 from app.rag.generation.generator import GroundedAnswerGenerator
 from app.rag.retrieval.base import Retriever
@@ -31,11 +32,24 @@ class RagService:
         self._min_score = min_score
 
     def ask(self, question: str) -> RagAskResponse:
+        return self.ask_with_context(question)[0]
+
+    def ask_with_context(self, question: str) -> tuple[RagAskResponse, list[RetrievedChunk]]:
+        """Like `ask`, but also returns the raw retrieved chunks (including
+        chunk text) rather than just the API-shaped response. The HTTP
+        endpoint only needs the response; the evaluation pipeline
+        (`app/services/evaluation_service.py`) needs the actual retrieved
+        text too, to pass as RAGAS's `retrieved_contexts` - the flattened
+        `RetrievedChunkView` in `RagAskResponse` deliberately omits chunk
+        text to keep the API payload small, so this is where that text
+        stays available instead of being re-fetched from the DB a second
+        time.
+        """
         request_id = uuid.uuid4()
         retrieved = self._retriever.retrieve(question, top_k=self._top_k, min_score=self._min_score)
 
         if not retrieved:
-            return RagAskResponse(
+            response = RagAskResponse(
                 request_id=request_id,
                 answer=(
                     "There is not enough retrieved evidence in the policy corpus "
@@ -47,10 +61,11 @@ class RagService:
                 review_reason=None,
                 retrieved_chunks=[],
             )
+            return response, []
 
         generated = self._generator.generate(question=question, retrieved=retrieved)
 
-        return RagAskResponse(
+        response = RagAskResponse(
             request_id=request_id,
             answer=generated.answer,
             citations=generated.citations,
@@ -68,3 +83,4 @@ class RagService:
                 for c in retrieved
             ],
         )
+        return response, retrieved

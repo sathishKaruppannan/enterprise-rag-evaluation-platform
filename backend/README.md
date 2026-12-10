@@ -1,12 +1,13 @@
 # Backend
 
 FastAPI application implementing the RAG pipeline, evaluation framework, and background workers.
-Status: **Phase 2 (Persistent RAG and Document Management) implemented.** Persistent hybrid
-retrieval (pgvector semantic + PostgreSQL full-text keyword, merged by Reciprocal Rank Fusion)
-and document management (ingest/list/get/reindex/deactivate) run against real PostgreSQL+pgvector,
-alongside the Phase 1 in-memory baseline (`RETRIEVAL_MODE=in_memory`, no DB needed). Evaluation,
-observability, async workers, and the frontend are not yet implemented - see
-`IMPLEMENTATION_PLAN.md` at the repo root.
+Status: **Phase 3 (Evaluation Framework) implemented.** Persistent hybrid retrieval (pgvector
+semantic + PostgreSQL full-text keyword, merged by Reciprocal Rank Fusion) and document management
+run against real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline
+(`RETRIEVAL_MODE=in_memory`, no DB needed). A 100-case golden dataset is scored by deterministic
+metrics (always, zero API calls) and RAGAS v0.4 (wired, unit-tested, not yet run live - no
+`OPENAI_API_KEY` available). Observability, async workers, and the frontend are not yet
+implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
 
 ## Quickstart
 
@@ -46,10 +47,24 @@ curl -X POST http://localhost:8000/api/v1/rag/ask \
 full RBAC lands in Phase 8. `RETRIEVAL_MODE` (default `pgvector`) can be set to `in_memory` to run
 without any database at all, same as Phase 1.
 
+### Running an evaluation
+
+```bash
+uv run python ../scripts/run_evaluation.py              # full 100-case dataset
+uv run python ../scripts/run_evaluation.py --split dev  # dev split only
+# or via the API:
+curl -X POST http://localhost:8000/api/v1/evaluations -H "X-API-Key: dev-local-key" \
+  -H "Content-Type: application/json" -d '{"split": "dev"}'
+```
+
+Deterministic metrics always run with zero external API calls. RAGAS metrics only run with
+`OPENAI_API_KEY` set - otherwise every RAGAS score is recorded as `skipped_no_credentials`, never
+a fabricated value.
+
 ## Running tests
 
 ```bash
-uv run pytest          # 15 tests always run network/infra-free; 12 more run for real
+uv run pytest          # 44 tests always run network/infra-free; 18 more run for real
                         # against Postgres if `docker compose up -d postgres` is running,
                         # and skip cleanly (not fail) otherwise
 uv run ruff check .
@@ -66,7 +81,7 @@ uv run mypy app
 | `app/api/v1/` | Versioned REST routers (documents, rag, evaluations, datasets, experiments, observability, feedback) | Phase 1–7 incrementally |
 | `app/domain/` | Framework-free domain models and business rules (underwriting policy concepts) | Phase 1 |
 | `app/schemas/` | Pydantic v2 request/response schemas | Phase 1 |
-| `app/services/` | `rag_service.py` (Phase 1), `document_service.py` ingestion/reindex/deactivate orchestration (Phase 2) | Phase 1–3 |
+| `app/services/` | `rag_service.py` (Phase 1), `document_service.py` ingest/reindex/deactivate (Phase 2), `evaluation_service.py` orchestrating retrieval → generation → both metric families → persistence (Phase 3) | Phase 1–3 |
 | `app/rag/ingestion/` | Document parsing + content hashing. **Markdown/TXT with YAML frontmatter only** - PDF/JSON (spec FR-01) deferred until real documents in those formats exist, documented as a known limitation rather than half-implemented | Phase 2 |
 | `app/rag/chunking/` | Markdown-section splitting (`sectioning.py`). Configurable fixed-size/overlap chunking is a larger feature deliberately deferred - see its docstring | Phase 1–2 |
 | `app/rag/embeddings/` | Not used - the embedding provider abstraction lives in `app/providers/` alongside the LLM provider abstraction instead | — |
@@ -74,16 +89,16 @@ uv run mypy app
 | `app/database/` | SQLAlchemy `Base`, ORM models (`Document`/`DocumentVersion`/`DocumentChunk`), engine/session factory with pgvector type registration | Phase 2 |
 | `app/repositories/` | Query layer over the ORM models: natural-key lookups, eligibility filtering (status/dates/access classification), semantic + keyword search queries | Phase 2 |
 | `app/rag/generation/` | Grounded answer generation, structured output validation, abstention/escalation logic | Phase 1 |
-| `app/evaluation/ragas/` | RAGAS metric adapters (faithfulness, context precision/recall, relevancy, correctness) | Phase 3 |
-| `app/evaluation/deterministic/` | Precision@K, citation validity, claim coverage, numeric policy accuracy, etc. | Phase 3 |
-| `app/evaluation/datasets/` | Golden dataset loading/versioning | Phase 3 |
+| `app/evaluation/ragas/` | `adapter.py`: RAGAS v0.4 collections API over Faithfulness/ContextPrecision/ContextRecall/AnswerRelevancy/FactualCorrectness; lazy-imports the heavy dependency tree only with credentials | Phase 3 |
+| `app/evaluation/deterministic/` | `metrics.py`: Precision@K, Recall@K, MRR, nDCG@K, citation validity, required/forbidden claim coverage ("numeric policy accuracy"), abstention accuracy, unauthorized-retrieval rate - all zero-API-call | Phase 3 |
+| `app/evaluation/datasets/` | `loader.py`: loads `data/datasets/golden_v*.json`. Dataset itself is file-based, not DB-backed - see `app/database/models.py` | Phase 3 |
 | `app/evaluation/experiments/` | Experiment configuration, execution, comparison | Phase 6 |
 | `app/evaluation/regression/` | Quality-gate thresholds, regression report, CLI exit codes | Phase 6 |
 | `app/observability/` | `base.py` common interface; `noop.py`, `langsmith.py`, `langfuse.py` adapters | Phase 4 |
 | `app/guardrails/` | Input validation, PII redaction, prompt-injection defenses, citation verification | Phase 1 (basic) → Phase 8 (full) |
 | `app/providers/` | `base.py` protocols; `openai_provider.py` (live, verified against current SDK docs); `mock_provider.py` (deterministic, network-free - configurable embedding dimension to match the pgvector column) | Phase 1 |
 | `app/workers/` | Celery app + tasks (evaluation worker, outbox processor) | Phase 5 |
-| `alembic/` | `0001_initial_schema.py`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes | Phase 2 |
+| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores | Phase 2–3 |
 | `tests/unit`, `tests/integration`, `tests/evaluation`, `tests/security`, `tests/e2e` | Test suites per spec testing strategy | Phase 1 onward |
 
 See `../IMPLEMENTATION_PLAN.md` for full phase definitions and acceptance criteria.

@@ -11,6 +11,8 @@ from app.database.models import (  # noqa: F401 - import registers models on Bas
     DocumentChunkORM,
     DocumentORM,
     DocumentVersionORM,
+    EvaluationRunORM,
+    EvaluationScoreORM,
 )
 
 config = context.config
