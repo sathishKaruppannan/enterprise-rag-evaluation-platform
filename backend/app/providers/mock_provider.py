@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 
 from app.domain.models import RetrievedChunk
+from app.providers.base import GenerationUsage
 from app.schemas.rag import Citation, LLMStructuredAnswer
 
 _VECTOR_DIM = 4096
@@ -77,13 +78,16 @@ class MockLLMProvider:
 
     def generate_structured_answer(
         self, *, question: str, context: list[RetrievedChunk]
-    ) -> LLMStructuredAnswer:
+    ) -> tuple[LLMStructuredAnswer, GenerationUsage]:
         if not context:
-            return LLMStructuredAnswer(
-                answer="No retrieved evidence was provided to answer this question.",
-                citations=[],
-                requires_human_review=False,
-                review_reason=None,
+            return (
+                LLMStructuredAnswer(
+                    answer="No retrieved evidence was provided to answer this question.",
+                    citations=[],
+                    requires_human_review=False,
+                    review_reason=None,
+                ),
+                GenerationUsage(),
             )
         top = context[0]
         body_lines = [
@@ -92,16 +96,19 @@ class MockLLMProvider:
             if line.strip() and not line.startswith("#")
         ]
         snippet = (body_lines[0] if body_lines else top.chunk.text.strip())[:300]
-        return LLMStructuredAnswer(
-            answer=f"Based on {top.chunk.metadata.title}: {snippet}",
-            citations=[
-                Citation(
-                    document_id=top.chunk.document_id,
-                    chunk_id=top.chunk.chunk_id,
-                    policy_version=top.chunk.metadata.policy_version,
-                    source=top.chunk.metadata.source_filename,
-                )
-            ],
-            requires_human_review=False,
-            review_reason=None,
+        return (
+            LLMStructuredAnswer(
+                answer=f"Based on {top.chunk.metadata.title}: {snippet}",
+                citations=[
+                    Citation(
+                        document_id=top.chunk.document_id,
+                        chunk_id=top.chunk.chunk_id,
+                        policy_version=top.chunk.metadata.policy_version,
+                        source=top.chunk.metadata.source_filename,
+                    )
+                ],
+                requires_human_review=False,
+                review_reason=None,
+            ),
+            GenerationUsage(),
         )

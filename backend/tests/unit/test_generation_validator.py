@@ -9,6 +9,7 @@ from app.domain.models import (
     DocumentStatus,
     RetrievedChunk,
 )
+from app.providers.base import GenerationUsage
 from app.rag.generation.generator import GroundedAnswerGenerator
 from app.schemas.rag import Citation, LLMStructuredAnswer, ResponseStatus
 
@@ -45,8 +46,8 @@ class _StubLLMProvider:
 
     def generate_structured_answer(
         self, *, question: str, context: list[RetrievedChunk]
-    ) -> LLMStructuredAnswer:
-        return self._answer
+    ) -> tuple[LLMStructuredAnswer, GenerationUsage]:
+        return self._answer, GenerationUsage(prompt_tokens=42, completion_tokens=7)
 
 
 def test_valid_citation_marks_answered() -> None:
@@ -67,6 +68,7 @@ def test_valid_citation_marks_answered() -> None:
     assert result.status == ResponseStatus.ANSWERED
     assert result.citations == raw.citations
     assert result.requires_human_review is False
+    assert result.usage == GenerationUsage(prompt_tokens=42, completion_tokens=7)
 
 
 def test_fabricated_citation_forces_human_review() -> None:

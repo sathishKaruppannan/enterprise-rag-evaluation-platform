@@ -20,6 +20,11 @@ dependencies = [
     # langchain-community>=0.4.2 dropped a VertexAI module ragas still
     # imports, breaking `import ragas` - pin explicitly (ADR 0003).
     "langchain-community>=0.3.31,<0.4",
+    # Already a transitive dependency via ragas/langchain-community, but
+    # pinned directly since app/observability/langsmith.py calls its
+    # public API itself, not just incidentally through ragas.
+    "langsmith>=0.16,<0.17",
+    "langfuse>=5.3,<6",
 ]
 
 [dependency-groups]

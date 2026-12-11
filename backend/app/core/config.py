@@ -48,6 +48,18 @@ class Settings(BaseSettings):
     # postgres:5432 (see docker-compose.yml's DATABASE_URL override).
     database_url: str = "postgresql+psycopg://rag_user:rag_password@localhost:5433/rag_eval"
 
+    # "noop" (default, zero credentials) | "langsmith" | "langfuse" | "dual"
+    observability_provider: str = "noop"
+    langsmith_api_key: str | None = None
+    langsmith_project: str = "enterprise-rag-evaluation-platform"
+    langsmith_endpoint: str | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    # Not LANGFUSE_HOST - the current (v5) SDK only reads LANGFUSE_BASE_URL
+    # and silently ignores LANGFUSE_HOST, falling back to the default host
+    # (ADR 0003 addendum / ADR 0008).
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
 
 def get_settings() -> Settings:
     return Settings()

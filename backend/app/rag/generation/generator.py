@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.domain.models import RetrievedChunk
-from app.providers.base import LLMProvider
+from app.providers.base import GenerationUsage, LLMProvider
 from app.schemas.rag import Citation, ResponseStatus
 
 
@@ -24,6 +24,7 @@ class GeneratedAnswer:
     status: ResponseStatus
     requires_human_review: bool
     review_reason: str | None
+    usage: GenerationUsage
 
 
 class GroundedAnswerGenerator:
@@ -32,7 +33,9 @@ class GroundedAnswerGenerator:
 
     def generate(self, *, question: str, retrieved: list[RetrievedChunk]) -> GeneratedAnswer:
         retrieved_by_chunk_id = {c.chunk.chunk_id: c.chunk for c in retrieved}
-        raw = self._llm_provider.generate_structured_answer(question=question, context=retrieved)
+        raw, usage = self._llm_provider.generate_structured_answer(
+            question=question, context=retrieved
+        )
 
         valid_citations: list[Citation] = []
         fabricated_chunk_ids: list[str] = []
@@ -53,6 +56,7 @@ class GroundedAnswerGenerator:
                     "LLM provider returned citation(s) not present in retrieved "
                     f"evidence: {', '.join(fabricated_chunk_ids)}"
                 ),
+                usage=usage,
             )
 
         if raw.requires_human_review:
@@ -62,6 +66,7 @@ class GroundedAnswerGenerator:
                 status=ResponseStatus.HUMAN_REVIEW_REQUIRED,
                 requires_human_review=True,
                 review_reason=raw.review_reason,
+                usage=usage,
             )
 
         if not valid_citations:
@@ -71,6 +76,7 @@ class GroundedAnswerGenerator:
                 status=ResponseStatus.INSUFFICIENT_EVIDENCE,
                 requires_human_review=False,
                 review_reason=None,
+                usage=usage,
             )
 
         return GeneratedAnswer(
@@ -79,4 +85,5 @@ class GroundedAnswerGenerator:
             status=ResponseStatus.ANSWERED,
             requires_human_review=False,
             review_reason=None,
+            usage=usage,
         )

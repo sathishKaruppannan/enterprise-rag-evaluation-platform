@@ -16,6 +16,7 @@ from __future__ import annotations
 from openai import OpenAI
 
 from app.domain.models import RetrievedChunk
+from app.providers.base import GenerationUsage
 from app.schemas.rag import LLMStructuredAnswer
 
 SYSTEM_PROMPT = """You are an underwriting policy assistant for a synthetic \
@@ -45,7 +46,7 @@ class OpenAIChatProvider:
 
     def generate_structured_answer(
         self, *, question: str, context: list[RetrievedChunk]
-    ) -> LLMStructuredAnswer:
+    ) -> tuple[LLMStructuredAnswer, GenerationUsage]:
         context_block = "\n\n".join(
             f"[chunk_id={c.chunk.chunk_id} document_id={c.chunk.document_id} "
             f"policy_version={c.chunk.metadata.policy_version} "
@@ -66,7 +67,11 @@ class OpenAIChatProvider:
         parsed = completion.choices[0].message.parsed
         if parsed is None:
             raise RuntimeError("OpenAI returned no parsed structured response")
-        return parsed
+        usage = GenerationUsage(
+            prompt_tokens=completion.usage.prompt_tokens if completion.usage else None,
+            completion_tokens=completion.usage.completion_tokens if completion.usage else None,
+        )
+        return parsed, usage
 
 
 class OpenAIEmbeddingProvider:

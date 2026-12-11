@@ -57,3 +57,5 @@ class RagAskResponse(BaseModel):
     requires_human_review: bool = False
     review_reason: str | None = None
     retrieved_chunks: list[RetrievedChunkView] = Field(default_factory=list)
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None

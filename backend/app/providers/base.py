@@ -5,10 +5,26 @@ CLAUDE.md rule 9 (dependency injection for all external services).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.domain.models import RetrievedChunk
 from app.schemas.rag import LLMStructuredAnswer
+
+
+@dataclass(frozen=True)
+class GenerationUsage:
+    """Token usage for one generation call, when the provider can report
+    it. Mock providers return all-`None` - there is no real cost to
+    report, and `None` must never be presented as `0` (CLAUDE.md rule 4).
+    Embedding-call token usage is intentionally not tracked here - it
+    would require changing `EmbeddingProvider.embed`'s signature across
+    every retrieval/ingestion call site for a cost signal that's rarely
+    the dominant one; documented as a known scope limit in ADR 0008.
+    """
+
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
 
 
 class EmbeddingProvider(Protocol):
@@ -22,4 +38,4 @@ class LLMProvider(Protocol):
 
     def generate_structured_answer(
         self, *, question: str, context: list[RetrievedChunk]
-    ) -> LLMStructuredAnswer: ...
+    ) -> tuple[LLMStructuredAnswer, GenerationUsage]: ...

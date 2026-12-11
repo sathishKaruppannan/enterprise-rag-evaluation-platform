@@ -12,11 +12,16 @@ Scoped to what each phase that's landed actually needs:
   like the policy corpus; only what actually happened when it was run is
   persisted. A DB-backed dataset becomes worthwhile when Phase 7 needs a UI
   to edit cases live, not before.
+- Phase 4 (observability): `RagRequest` - one row per `/rag/ask` call,
+  with timing, token usage, cost estimate, and the external trace id
+  (if any observability provider was enabled). `RetrievedChunks`/
+  `GeneratedResponses`/`RequestTraces` from the conceptual ER diagram are
+  folded into this single row rather than separate tables, same pattern
+  as `EvaluationRun` - nothing yet queries into them independently.
 
-The ER diagram also sketches `RagRequest`, `Experiment`, `HumanFeedback`,
-`AuditLog`, etc. - those are added in the phase that actually uses them
-(5/6/8), not speculatively now; an unused table is dead weight, not
-architecture.
+`Experiment`, `HumanFeedback`, `AuditLog`, etc. are added in the phase
+that actually uses them (6/8), not speculatively now; an unused table is
+dead weight, not architecture.
 """
 
 from __future__ import annotations
@@ -160,3 +165,27 @@ class EvaluationScoreORM(Base):
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     run: Mapped[EvaluationRunORM] = relationship(back_populates="scores")
+
+
+class RagRequestORM(Base):
+    __tablename__ = "rag_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    requires_human_review: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    retrieval_mode: Mapped[str] = mapped_column(String, nullable=False)
+    llm_model: Mapped[str] = mapped_column(String, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String, nullable=False)
+    retrieved_document_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    citation_chunk_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    retrieval_duration_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    generation_duration_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    total_duration_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    observability_provider: Mapped[str] = mapped_column(String, nullable=False)
+    external_trace_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

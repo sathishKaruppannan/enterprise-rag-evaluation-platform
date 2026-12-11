@@ -4,6 +4,15 @@ All notable changes to this project are recorded here, newest first.
 
 ## [Unreleased]
 
+### Phase 4 — Observability (2026-12-11)
+- `ObservabilityProvider` protocol + `SpanRecord` (`app/observability/base.py`); `noop`/`langsmith`/`langfuse`/`dual` adapters.
+- `GenerationUsage` added to the `LLMProvider` contract so real token usage flows from OpenAI through generation to the API response and persistence.
+- `RequestTelemetry`/`ask_with_telemetry` on `RagService`; hand-maintained, dated pricing table (`app/observability/pricing.py`).
+- `RagRequest` persistence (migration `0003`): one row per `/rag/ask` call with timing, tokens, estimated cost, and external trace id - both persistence and trace export wrapped in defensive error handling so a DB/telemetry failure never fails the request.
+- 11 new tests (73 total), including dedicated resilience tests (DB unreachable, observability export raising) that prove - not just assert - the "never fail a request" requirement.
+- ADR 0008. A real request verified end-to-end through the rebuilt containerized stack, with the `rag_requests` row inspected directly in Postgres.
+- **Found and fixed a real test-isolation bug**: tests were silently making paid OpenAI/RAGAS calls because `monkeypatch.delenv` can't override a value sourced from `backend/.env` (pydantic-settings reads the file independently of `os.environ`). Fixed; full suite went from 76s back to ~3s. See `docs/adr/0008-observability-implementation-notes.md` and the new CLAUDE.md rule 19.
+
 ### Phase 3 — Evaluation Framework (2026-12-10)
 - Golden evaluation dataset `data/datasets/golden_v1.0.json`: 100 cases matching spec FR-04's category table exactly (30/20/15/15/10/10), 66 dev / 34 regression split.
 - Deterministic metrics (`app/evaluation/deterministic/metrics.py`): Precision@K, Recall@K, MRR, nDCG@K, citation validity, required/forbidden claim coverage, abstention accuracy, unauthorized-retrieval rate - every function returns an explicit `computed`/`not_applicable` status.

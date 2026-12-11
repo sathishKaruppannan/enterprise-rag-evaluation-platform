@@ -1,15 +1,15 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 3 (Evaluation Framework) implemented.** Grounded generation with validated
-citations runs over a 17-document synthetic underwriting corpus, against either real PostgreSQL +
-pgvector hybrid retrieval or the Phase 1 in-memory baseline, behind either deterministic mock
-providers (default, no credentials) or live OpenAI providers. A 100-case golden evaluation dataset
-is scored by a full deterministic-metrics suite (Precision/Recall@K, MRR, nDCG, citation validity,
-claim coverage, abstention accuracy) and by a RAGAS v0.4 adapter (wired and unit-tested, not yet
-run against a real LLM). Verified end-to-end through the actual `docker compose` stack and the
-real dataset, not just unit tests - see `evidence/phase-3-evaluation-smoke-test.md`. Observability,
-async workers, and the dashboard are not yet built - see `PROJECT_STATUS.md` and
-`IMPLEMENTATION_PLAN.md`.
+**Status: Phase 4 (Observability) implemented.** Grounded generation with validated citations runs
+over a 17-document synthetic underwriting corpus, against either real PostgreSQL + pgvector
+hybrid retrieval or the Phase 1 in-memory baseline, behind either deterministic mock providers
+(default, no credentials) or live OpenAI providers. A 100-case golden evaluation dataset is scored
+by a full deterministic-metrics suite and by RAGAS (both live-verified with a real OpenAI key on a
+small sample). Every `/rag/ask` call now persists a `rag_requests` row (timing, tokens, estimated
+cost) and exports a trace to a pluggable observability provider (`noop` by default; LangSmith and
+Langfuse adapters implemented and unit-tested, not yet verified against either platform's real
+API) - a DB or telemetry failure is proven, not just claimed, to never fail the request. Async
+workers and the dashboard are not yet built - see `PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
 
 ## Purpose
 
@@ -75,14 +75,15 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 
 ## Known Limitations
 
-No observability integration, no async workers, and no frontend yet. RAGAS is wired but has never
-scored a live LLM call - no API key was available in the environment that built this project so
-far. Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are
-deferred until real documents in those formats exist. Deterministic claim-coverage metrics use
-literal substring matching and can't distinguish a claim from its negation (see
-`docs/learning/deterministic-metrics.md`). See `PROJECT_STATUS.md` for the full, continuously
-updated list of what is and isn't verified - forthcoming phases are tracked there honestly rather
-than claimed ahead of being true.
+No async workers and no frontend yet. Neither LangSmith nor Langfuse has been verified against a
+real account (adapters are implemented and unit-tested, not live-verified). Document ingestion
+only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are deferred until real
+documents in those formats exist. Deterministic claim-coverage metrics use literal substring
+matching and can't distinguish a claim from its negation (see
+`docs/learning/deterministic-metrics.md`). A real retrieval-tuning gap between mock and live
+embeddings was found in Phase 3's live smoke test and is still open (Phase 6 scope). See
+`PROJECT_STATUS.md` for the full, continuously updated list of what is and isn't verified -
+forthcoming phases are tracked there honestly rather than claimed ahead of being true.
 
 ## License
 

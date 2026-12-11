@@ -19,14 +19,32 @@ from app.services.document_service import DocumentIngestionService
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
+def _force_no_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`PROVIDER_MODE=mock` alone only governs the RAG embedding/LLM
+    provider selection - `RagasEvaluator` is wired from
+    `settings.openai_api_key` directly (see `app/main.py`), so if a real
+    key is sitting in `backend/.env` (e.g. left over from a manual live
+    smoke test), RAGAS would silently make real paid calls during tests
+    without this.
+
+    Note: `monkeypatch.delenv("OPENAI_API_KEY")` is NOT sufficient here -
+    pydantic-settings reads `backend/.env` directly (`SettingsConfigDict
+    (env_file=".env")`), independent of `os.environ`, and only a real
+    process environment variable takes precedence over a `.env` file
+    value - an *absent* one does not. Setting it to the empty string
+    (falsy, same as `None` in every `if settings.openai_api_key:` check
+    in this codebase) is what actually overrides the file.
+    """
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("PROVIDER_MODE", "mock")
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    # Force deterministic, network-free providers regardless of whatever
-    # OPENAI_API_KEY happens to be set in the host shell - tests must never
-    # make a live API call (CLAUDE.md rule 5/8). Also force the Phase 1
-    # in-memory retriever (RETRIEVAL_MODE defaults to "pgvector" since Phase
-    # 2) so these tests stay infra-free and don't need Postgres reachable.
-    monkeypatch.setenv("PROVIDER_MODE", "mock")
+    # Force the Phase 1 in-memory retriever (RETRIEVAL_MODE defaults to
+    # "pgvector" since Phase 2) so these tests stay infra-free and don't
+    # need Postgres reachable.
+    _force_no_credentials(monkeypatch)
     monkeypatch.setenv("RETRIEVAL_MODE", "in_memory")
     app = create_app()
     with TestClient(app) as test_client:
@@ -111,7 +129,7 @@ def db_session(pg_session_factory) -> Iterator[Session]:
 
 @pytest.fixture
 def db_client(monkeypatch: pytest.MonkeyPatch, ingested_corpus) -> Iterator[TestClient]:
-    monkeypatch.setenv("PROVIDER_MODE", "mock")
+    _force_no_credentials(monkeypatch)
     monkeypatch.setenv("RETRIEVAL_MODE", "pgvector")
     app = create_app()
     with TestClient(app) as test_client:

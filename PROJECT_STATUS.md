@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 2026-12-11
-**Current phase:** Phase 3 — Evaluation Framework — **implemented and live-verified (user supplied a local, gitignored OPENAI_API_KEY for a 5-case smoke test)**
+**Current phase:** Phase 4 — Observability — **implemented; `noop` path live-verified through the real containerized stack, LangSmith/Langfuse unit-verified only (no credentials available)**
 
 ## Phase Progress
 
@@ -11,7 +11,7 @@
 | 1 — Baseline RAG Application | Implemented — live-verified for generation on a small sample (see Phase 3's live smoke test, which exercised the same `OpenAIChatProvider`/`OpenAIEmbeddingProvider` code) |
 | 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; live-verified retrieval as part of the Phase 3 live smoke test (see Known Limitations: a real retrieval-tuning gap was found, not hidden) |
 | 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset; RAGAS live-verified on a 5-case sample with a real OpenAI key (user's own, local-only, never committed) |
-| 4 — Observability | Not started |
+| 4 — Observability | Implemented — `noop` provider and `rag_requests` persistence live-verified through the real containerized stack; LangSmith/Langfuse adapters verified via mypy against installed SDK type stubs and monkeypatched unit tests, but not against either platform's real API (no credentials available) |
 | 5 — Asynchronous Evaluation | Not started |
 | 6 — Experimentation and Regression | Not started |
 | 7 — Frontend Dashboard | Not started |
@@ -27,18 +27,18 @@
 - [x] 5. PostgreSQL persists request and evaluation data. *(persists documents/versions/chunks and, as of Phase 3, evaluation runs/scores)*
 - [x] 6. RAGAS evaluation can execute with valid provider credentials. *(live-verified: 5 cases × 5 metrics, all `status: "computed"` with real scores - `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 7. Deterministic evaluation works without external AI credentials. *(full FR-06 metric set: Precision/Recall@K, MRR, nDCG, citation validity, claim coverage, abstention accuracy, unauthorized-retrieval rate - verified against the real 100-case dataset)*
-- [ ] 8. LangSmith integration implemented and tested.
-- [ ] 9. Langfuse integration implemented and tested.
+- [~] 8. LangSmith integration implemented and tested. *(adapter implemented, unit-tested against monkeypatched SDK classes verified via mypy's installed type stubs; no real LangSmith account available to confirm a trace actually appears in the UI)*
+- [~] 9. Langfuse integration implemented and tested. *(same status as LangSmith - implemented and unit-verified, not live-verified)*
 - [ ] 10. Asynchronous evaluation works.
 - [ ] 11. Evaluation jobs support retry and idempotency.
 - [ ] 12. Experiments can compare RAG configurations.
 - [ ] 13. Regression checks can block degraded candidates.
 - [ ] 14. Dashboard displays actual persisted results.
 - [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 62/62 passing with Postgres up, 44/62 passing + 18 skipping cleanly without it; frontend doesn't exist yet)*
+- [~] 16. Automated tests pass. *(backend: 73/73 passing with Postgres up, 57/73 passing + 16 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [x] 19. Execution evidence is reproducible. *(three mocked smoke tests, Phases 1-3, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
+- [x] 19. Execution evidence is reproducible. *(four mocked smoke tests, Phases 1-4, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -174,32 +174,71 @@ embeddings that was never tuned. Not patched reactively from this single 5-case 
 risk overfitting to anecdote); tracked as a concrete argument for prioritizing spec §13's Required
 Experiments 1 (Top-K) and 3 (retrieval strategy) when Phase 6 lands.
 
-## Known Limitations (as of Phase 3)
+## Phase 4 Summary
 
-- Retrieval tuning (`RETRIEVAL_TOP_K`, RRF weighting) has only been validated against mock hashing
-  embeddings at scale (100 cases) and against live embeddings at a tiny scale (5 cases, one of
-  which revealed a real miss - see the addendum above). A proper live-embedding tuning pass is
-  Phase 6 scope (spec §13 Experiments 1 and 3), not yet done.
-- Cost and per-request timing for LLM/RAGAS calls are not instrumented yet - Phase 4 scope. The
-  live smoke test above reports scores but not cost/timing, by design (no fabricated numbers).
+Delivered: `ObservabilityProvider` protocol + `SpanRecord` (`app/observability/base.py`);
+`noop.py`/`langsmith.py`/`langfuse.py`/`dual.py` adapters; `GenerationUsage` added to the
+`LLMProvider` contract (`app/providers/base.py`, `openai_provider.py`, `mock_provider.py`) so
+token usage flows from the actual OpenAI completion object through `GroundedAnswerGenerator` to
+`RagService`; `RequestTelemetry`/`ask_with_telemetry` on `RagService` timing retrieval and
+generation separately; hand-maintained, dated pricing table (`app/observability/pricing.py`,
+`gpt-4o-mini` verified Dec 2026); `RagRequest` persistence (migration `0003_rag_requests.py`,
+folding `RetrievedChunks`/`GeneratedResponses`/`RequestTraces` into one row); `/rag/ask` now
+persists a row and exports a trace per request, both wrapped in defensive error handling (even
+around `session.rollback()` itself) so a DB or telemetry failure never fails the user's request;
+11 new tests (73 total); ADR 0008; a real end-to-end request verified through the rebuilt
+containerized stack with the resulting `rag_requests` row inspected directly in Postgres, not
+just assumed from the API response (`evidence/phase-4-observability-smoke-test.md`).
+
+**The most consequential finding this phase wasn't a feature, it was a bug:** the full test suite
+was silently making real paid OpenAI/RAGAS API calls (visible only as the suite taking 76+ seconds
+instead of ~3) because `monkeypatch.delenv("OPENAI_API_KEY")` cannot override a value coming from
+`backend/.env` - pydantic-settings reads that file independently of `os.environ`, and only a real
+(even empty-string) environment variable takes precedence over it. Fixed in `tests/conftest.py`
+and written up in detail in ADR 0008, since it's a general trap for any pydantic-settings project
+mixing `.env` files with test credential isolation, not specific to this codebase.
+
+Key decisions made this phase:
+- Spans are recorded **after the fact** from timing `RagService` already measures for itself, not
+  via live instrumentation threaded through the business logic - a telemetry provider's failure
+  mode is then fully contained to the recording step, never able to touch the actual RAG pipeline.
+- `mypy` run against the *installed* `langsmith`/`langfuse` packages' own type stubs caught two
+  real parameter-shape mistakes (a closed `Literal` for `run_type`; `usage_details`/`cost_details`
+  belonging at `start_observation()` call time, not a later `.update()`) that docs/web research
+  alone hadn't surfaced - a stronger verification step than documentation when available.
+- Langfuse spans are recorded as siblings, not a nested tree, because nesting through the
+  explicit (non-context-manager) API wasn't confirmed by research - documented as a known
+  simplification rather than guessed at.
+- `OBSERVABILITY_PROVIDER=langsmith`/`langfuse` with bad credentials fails at startup
+  (deliberately, fail-fast on misconfiguration), distinct from the "never fail a request at
+  runtime" guarantee that already-running traffic gets.
+
+## Known Limitations (as of Phase 4)
+
+- Neither LangSmith nor Langfuse has been verified against a real account - both adapters are
+  implemented and unit-tested (via mypy-verified, monkeypatched SDK calls), but no real trace has
+  ever appeared in either platform's UI. Pending the user supplying credentials for a manual smoke
+  test, same pattern as the live OpenAI/RAGAS items in Phases 1-3.
+- Langfuse spans for one request are siblings, not a nested parent/child tree (see ADR 0008).
+- Retrieval tuning (`RETRIEVAL_TOP_K`, RRF weighting) still has only the Phase 3 live-embedding
+  validation (5 cases, one revealing a real miss) - Phase 6 scope, not yet done.
 - Document ingestion parses Markdown/TXT with YAML frontmatter only; PDF and JSON (spec FR-01)
   remain deferred until real documents in those formats exist in the corpus.
 - No conflicting-evidence detection yet - the superseded `CREDIT-001` v1.0 document is ingested
   and stored, but retrieval's eligibility filter excludes it rather than producing a
   `conflicting_evidence` response. The golden dataset's `conflicting_outdated_policy` category
-  (10 cases) is deliberately designed to expose this gap - most of those cases are expected to
-  score poorly on `required_claim_coverage` today, which is useful signal, not a dataset bug.
+  (10 cases) is deliberately designed to expose this gap.
 - `forbidden_claim_absence`/`required_claim_coverage` use literal substring matching and cannot
-  distinguish a claim from its negation (see Phase 3 findings above) - a known, accepted trade-off
-  of lexical matching, not something this phase attempts to fix with NLP.
+  distinguish a claim from its negation - a known, accepted trade-off of lexical matching.
 - The access-classification ceiling remains a single explicit retrieval-layer parameter, not
   wired to authenticated identity/roles - full RBAC is Phase 8.
 - Dependency versions in ADR 0003 are current as of Dec 2026 research; will be re-verified again
-  when Phase 4 adds LangSmith/Langfuse to the dependency set.
+  when Phase 5 adds Celery/Redis to the dependency set.
 
 ## Next Step
 
-Phase 4 (Observability: common interface, LangSmith adapter, Langfuse adapter, correlation IDs,
-cost/token tracking) is scoped in `IMPLEMENTATION_PLAN.md` but not started. Awaiting direction on
-whether to proceed, and whether to run a live OpenAI/RAGAS smoke test first (requires the user to
-supply an `OPENAI_API_KEY`).
+Phase 5 (Asynchronous Evaluation: Celery worker, transactional outbox, idempotent retry) is
+scoped in `IMPLEMENTATION_PLAN.md` but not started - already clarified as a local-only,
+`docker compose`-demonstrated feature, not something meant to run on a real server (per the
+user's direction during Phase 3). Awaiting direction on whether to proceed, and whether to supply
+LangSmith/Langfuse credentials first for a live observability smoke test.

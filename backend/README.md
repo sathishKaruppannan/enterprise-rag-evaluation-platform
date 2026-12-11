@@ -1,13 +1,13 @@
 # Backend
 
 FastAPI application implementing the RAG pipeline, evaluation framework, and background workers.
-Status: **Phase 3 (Evaluation Framework) implemented.** Persistent hybrid retrieval (pgvector
-semantic + PostgreSQL full-text keyword, merged by Reciprocal Rank Fusion) and document management
-run against real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline
-(`RETRIEVAL_MODE=in_memory`, no DB needed). A 100-case golden dataset is scored by deterministic
-metrics (always, zero API calls) and RAGAS v0.4 (wired, unit-tested, not yet run live - no
-`OPENAI_API_KEY` available). Observability, async workers, and the frontend are not yet
-implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
+Status: **Phase 4 (Observability) implemented.** Persistent hybrid retrieval, document management,
+and a 100-case golden-dataset evaluation suite (deterministic + live-verified RAGAS) run against
+real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline (`RETRIEVAL_MODE=in_memory`, no
+DB needed). Every `/rag/ask` call now persists a `rag_requests` row (timing, tokens, estimated
+cost) and exports a trace via a pluggable `OBSERVABILITY_PROVIDER` (`noop` by default; `langsmith`/
+`langfuse`/`dual` implemented and unit-tested, not yet live-verified). Async workers and the
+frontend are not yet implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
 
 ## Quickstart
 
@@ -61,10 +61,22 @@ Deterministic metrics always run with zero external API calls. RAGAS metrics onl
 `OPENAI_API_KEY` set - otherwise every RAGAS score is recorded as `skipped_no_credentials`, never
 a fabricated value.
 
+### Observability
+
+```bash
+OBSERVABILITY_PROVIDER=noop uv run uvicorn app.main:app              # default, zero credentials
+OBSERVABILITY_PROVIDER=langsmith LANGSMITH_API_KEY=... uv run uvicorn app.main:app
+OBSERVABILITY_PROVIDER=langfuse LANGFUSE_PUBLIC_KEY=... LANGFUSE_SECRET_KEY=... uv run uvicorn app.main:app
+```
+
+Every `/rag/ask` call persists a `rag_requests` row regardless of which provider is active -
+`select * from rag_requests order by created_at desc limit 1;` to inspect the most recent one.
+A DB or telemetry failure never fails the request (`tests/unit/test_rag_ask_resilience.py`).
+
 ## Running tests
 
 ```bash
-uv run pytest          # 44 tests always run network/infra-free; 18 more run for real
+uv run pytest          # 57 tests always run network/infra-free; 16 more run for real
                         # against Postgres if `docker compose up -d postgres` is running,
                         # and skip cleanly (not fail) otherwise
 uv run ruff check .
@@ -81,7 +93,7 @@ uv run mypy app
 | `app/api/v1/` | Versioned REST routers (documents, rag, evaluations, datasets, experiments, observability, feedback) | Phase 1–7 incrementally |
 | `app/domain/` | Framework-free domain models and business rules (underwriting policy concepts) | Phase 1 |
 | `app/schemas/` | Pydantic v2 request/response schemas | Phase 1 |
-| `app/services/` | `rag_service.py` (Phase 1), `document_service.py` ingest/reindex/deactivate (Phase 2), `evaluation_service.py` orchestrating retrieval → generation → both metric families → persistence (Phase 3) | Phase 1–3 |
+| `app/services/` | `rag_service.py` (Phase 1, extended Phase 4 with `RequestTelemetry`/`ask_with_telemetry`), `document_service.py` ingest/reindex/deactivate (Phase 2), `evaluation_service.py` orchestrating retrieval → generation → both metric families → persistence (Phase 3) | Phase 1–4 |
 | `app/rag/ingestion/` | Document parsing + content hashing. **Markdown/TXT with YAML frontmatter only** - PDF/JSON (spec FR-01) deferred until real documents in those formats exist, documented as a known limitation rather than half-implemented | Phase 2 |
 | `app/rag/chunking/` | Markdown-section splitting (`sectioning.py`). Configurable fixed-size/overlap chunking is a larger feature deliberately deferred - see its docstring | Phase 1–2 |
 | `app/rag/embeddings/` | Not used - the embedding provider abstraction lives in `app/providers/` alongside the LLM provider abstraction instead | — |
@@ -94,11 +106,11 @@ uv run mypy app
 | `app/evaluation/datasets/` | `loader.py`: loads `data/datasets/golden_v*.json`. Dataset itself is file-based, not DB-backed - see `app/database/models.py` | Phase 3 |
 | `app/evaluation/experiments/` | Experiment configuration, execution, comparison | Phase 6 |
 | `app/evaluation/regression/` | Quality-gate thresholds, regression report, CLI exit codes | Phase 6 |
-| `app/observability/` | `base.py` common interface; `noop.py`, `langsmith.py`, `langfuse.py` adapters | Phase 4 |
+| `app/observability/` | `base.py` (`ObservabilityProvider`, `SpanRecord`); `noop.py`/`langsmith.py`/`langfuse.py`/`dual.py` adapters (verified against installed SDK type stubs via mypy, see ADR 0008); `pricing.py` hand-maintained model pricing | Phase 4 |
 | `app/guardrails/` | Input validation, PII redaction, prompt-injection defenses, citation verification | Phase 1 (basic) → Phase 8 (full) |
-| `app/providers/` | `base.py` protocols; `openai_provider.py` (live, verified against current SDK docs); `mock_provider.py` (deterministic, network-free - configurable embedding dimension to match the pgvector column) | Phase 1 |
+| `app/providers/` | `base.py` protocols (`GenerationUsage` added Phase 4); `openai_provider.py` (live, verified against current SDK docs, now reports token usage); `mock_provider.py` (deterministic, network-free) | Phase 1 |
 | `app/workers/` | Celery app + tasks (evaluation worker, outbox processor) | Phase 5 |
-| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores | Phase 2–3 |
+| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores. `0003`: rag_requests | Phase 2–4 |
 | `tests/unit`, `tests/integration`, `tests/evaluation`, `tests/security`, `tests/e2e` | Test suites per spec testing strategy | Phase 1 onward |
 
 See `../IMPLEMENTATION_PLAN.md` for full phase definitions and acceptance criteria.
