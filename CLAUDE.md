@@ -31,7 +31,7 @@ The assistant answers policy questions only. It never makes or implies final len
 
 ## Current state
 
-See `PROJECT_STATUS.md`. As of this writing: **Phase 3 (Evaluation Framework) implemented - deterministic metrics verified against the full 100-case golden dataset on real Postgres; RAGAS wired and unit-tested but not yet run live; live OpenAI/RAGAS smoke test still pending credentials; Phase 4 not started.**
+See `PROJECT_STATUS.md`. As of this writing: **Phase 3 (Evaluation Framework) implemented and live-verified - deterministic metrics verified against the full 100-case golden dataset on real Postgres; RAGAS and live OpenAI generation/embeddings verified end-to-end on a small (5-case) live sample using the user's own local-only OPENAI_API_KEY (never committed). A real retrieval-tuning gap between mock and live embeddings was found and documented, not hidden. Phase 4 not started.**
 
 ## Deployment scope
 

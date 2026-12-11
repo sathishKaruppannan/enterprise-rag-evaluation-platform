@@ -5,11 +5,12 @@ print a summary. Requires the corpus to already be ingested
 head`).
 
 Usage (from backend/):
-    uv run python ../scripts/run_evaluation.py [--split dev|regression] [--category NAME]
+    uv run python ../scripts/run_evaluation.py [--split dev|regression] [--category NAME] [--limit N]
 
 Deterministic metrics always run. RAGAS metrics only run with
 OPENAI_API_KEY set - otherwise they're recorded as "skipped_no_credentials",
-never a fabricated score.
+never a fabricated score. Use --limit to run a small, cheap sample against
+a live LLM instead of the full 100-case dataset.
 """
 
 from __future__ import annotations
@@ -37,12 +38,17 @@ async def main() -> int:
     parser.add_argument("--dataset-version", default="1.0")
     parser.add_argument("--split", choices=["dev", "regression"], default=None)
     parser.add_argument("--category", default=None)
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Run only the first N matching cases"
+    )
     args = parser.parse_args()
 
     settings = get_settings()
     dataset_path = settings.datasets_dir / f"golden_v{args.dataset_version}.json"
     dataset = load_dataset(dataset_path)
     cases = dataset.filter(split=args.split, category=args.category)
+    if args.limit is not None:
+        cases = cases[: args.limit]
     if not cases:
         print("No cases matched the given filters.")
         return 1

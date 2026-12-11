@@ -1,16 +1,16 @@
 # Project Status
 
-**Last updated:** 2026-12-10
-**Current phase:** Phase 3 — Evaluation Framework — **implemented; RAGAS not yet run live (pending credentials)**
+**Last updated:** 2026-12-11
+**Current phase:** Phase 3 — Evaluation Framework — **implemented and live-verified (user supplied a local, gitignored OPENAI_API_KEY for a 5-case smoke test)**
 
 ## Phase Progress
 
 | Phase | Status |
 |---|---|
 | 0 — Planning and Architecture | Done |
-| 1 — Baseline RAG Application | Implemented — mocked path fully verified; live OpenAI path not yet smoke-tested (no API key available) |
-| 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; mocked embeddings only |
-| 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset on real Postgres; RAGAS wired and unit-tested but not run live (no API key) |
+| 1 — Baseline RAG Application | Implemented — live-verified for generation on a small sample (see Phase 3's live smoke test, which exercised the same `OpenAIChatProvider`/`OpenAIEmbeddingProvider` code) |
+| 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; live-verified retrieval as part of the Phase 3 live smoke test (see Known Limitations: a real retrieval-tuning gap was found, not hidden) |
+| 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset; RAGAS live-verified on a 5-case sample with a real OpenAI key (user's own, local-only, never committed) |
 | 4 — Observability | Not started |
 | 5 — Asynchronous Evaluation | Not started |
 | 6 — Experimentation and Regression | Not started |
@@ -23,9 +23,9 @@
 - [x] 1. Application starts locally using documented commands. *(`docker compose up -d --build`, or backend-only via `uv run uvicorn`)*
 - [x] 2. Docker Compose starts required infrastructure. *(postgres + redis + api, all with healthchecks, verified from a clean `docker compose down -v`)*
 - [x] 3. Synthetic policy documents can be ingested. *(persistent, idempotent, content-hash-deduped via `POST /api/v1/documents` or `scripts/ingest_documents.py`; PDF/JSON formats from spec FR-01 deferred - see Known Limitations)*
-- [~] 4. Users can ask questions and receive grounded answers with validated citations. *(verified with mock providers over both retrieval backends; live OpenAI path not yet smoke-tested)*
+- [x] 4. Users can ask questions and receive grounded answers with validated citations. *(verified with mock providers over both retrieval backends, and live-verified on a 5-case sample with a real OpenAI key - see `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 5. PostgreSQL persists request and evaluation data. *(persists documents/versions/chunks and, as of Phase 3, evaluation runs/scores)*
-- [~] 6. RAGAS evaluation can execute with valid provider credentials. *(adapter implemented and unit-tested against the real v0.4 collections API; no OPENAI_API_KEY available to run it live)*
+- [x] 6. RAGAS evaluation can execute with valid provider credentials. *(live-verified: 5 cases × 5 metrics, all `status: "computed"` with real scores - `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 7. Deterministic evaluation works without external AI credentials. *(full FR-06 metric set: Precision/Recall@K, MRR, nDCG, citation validity, claim coverage, abstention accuracy, unauthorized-retrieval rate - verified against the real 100-case dataset)*
 - [ ] 8. LangSmith integration implemented and tested.
 - [ ] 9. Langfuse integration implemented and tested.
@@ -38,7 +38,7 @@
 - [~] 16. Automated tests pass. *(backend: 62/62 passing with Postgres up, 44/62 passing + 18 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [~] 19. Execution evidence is reproducible. *(three mocked smoke tests recorded, Phases 1-3; live evidence pending credentials)*
+- [x] 19. Execution evidence is reproducible. *(three mocked smoke tests, Phases 1-3, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -154,12 +154,34 @@ Key decisions made this phase:
   limitations (negation-blind substring matching; mock-provider answer imprecision) found by
   inspecting the flagged cases rather than assuming the metric was simply "passing."
 
+## Phase 3 Live Smoke Test Addendum (2026-12-11)
+
+The user supplied their own `OPENAI_API_KEY` in a local, gitignored `backend/.env` (confirmed
+never committed, printed, or logged) specifically to run a small live smoke test. Ran
+`uv run python ../scripts/run_evaluation.py --limit 5` - full detail in
+`evidence/phase-3-live-ragas-smoke-test.md`. Closes the "RAGAS run against a small sample with
+live credentials at least once" acceptance criterion and the Phase 1/2 "live OpenAI path not
+smoke-tested" item, both for real this time, not assumed.
+
+**A genuine, unflattering finding from this live run, reported as-is rather than smoothed over:**
+for `UW-001` ("What is the minimum credit score required for standard underwriting eligibility?"),
+`CREDIT-001` - the one document that actually answers it - never appeared in the top-5 hybrid
+retrieval results with real `text-embedding-3-small` embeddings, even though the same
+`PgVectorHybridRetriever`/RRF logic worked correctly in Phase 2 against mock hashing embeddings.
+The assistant correctly abstained (`insufficient_evidence`) given what it was actually shown -
+the guardrail worked - but this exposes a real retrieval-tuning gap between mock and live
+embeddings that was never tuned. Not patched reactively from this single 5-case sample (that would
+risk overfitting to anecdote); tracked as a concrete argument for prioritizing spec §13's Required
+Experiments 1 (Top-K) and 3 (retrieval strategy) when Phase 6 lands.
+
 ## Known Limitations (as of Phase 3)
 
-- RAGAS has not been run against a real LLM - no `OPENAI_API_KEY` was available in the
-  environment that built Phases 1-3. The adapter's wiring and error handling are unit-tested via
-  monkeypatched `ragas.metrics.collections` classes, but no live score has ever been produced.
-- The live OpenAI generation/embedding path (Phases 1-2) is in the same position.
+- Retrieval tuning (`RETRIEVAL_TOP_K`, RRF weighting) has only been validated against mock hashing
+  embeddings at scale (100 cases) and against live embeddings at a tiny scale (5 cases, one of
+  which revealed a real miss - see the addendum above). A proper live-embedding tuning pass is
+  Phase 6 scope (spec §13 Experiments 1 and 3), not yet done.
+- Cost and per-request timing for LLM/RAGAS calls are not instrumented yet - Phase 4 scope. The
+  live smoke test above reports scores but not cost/timing, by design (no fabricated numbers).
 - Document ingestion parses Markdown/TXT with YAML frontmatter only; PDF and JSON (spec FR-01)
   remain deferred until real documents in those formats exist in the corpus.
 - No conflicting-evidence detection yet - the superseded `CREDIT-001` v1.0 document is ingested
