@@ -60,6 +60,17 @@ class Settings(BaseSettings):
     # (ADR 0003 addendum / ADR 0008).
     langfuse_base_url: str = "https://cloud.langfuse.com"
 
+    # Host port 6380, not 6379: this machine runs an unrelated native Redis
+    # on 6379 for other projects, same reasoning as DATABASE_URL's 5433
+    # (ADR 0009). Inside docker-compose, worker/api reach it as redis:6379.
+    celery_broker_url: str = "redis://localhost:6380/0"
+    celery_result_backend: str = "redis://localhost:6380/1"
+    # Bump when evaluation scoring logic changes meaningfully - part of the
+    # idempotency key (rag_request_id + evaluator_version) so a logic
+    # change produces a fresh score instead of being silently skipped as
+    # "already evaluated" (app/workers/evaluation_tasks.py).
+    evaluator_version: str = "v1"
+
 
 def get_settings() -> Settings:
     return Settings()

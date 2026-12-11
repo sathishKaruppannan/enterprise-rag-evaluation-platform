@@ -32,7 +32,7 @@ The assistant answers policy questions only. It never makes or implies final len
 
 ## Current state
 
-See `PROJECT_STATUS.md`. As of this writing: **Phase 4 (Observability) implemented - the `noop` provider and `rag_requests` persistence are live-verified through the real containerized stack; LangSmith/Langfuse adapters are implemented and unit-tested (via mypy against installed SDK type stubs plus monkeypatched tests) but not yet verified against either platform's real API. A real test-isolation bug was found and fixed this phase: tests were silently making paid OpenAI/RAGAS calls because `monkeypatch.delenv` can't override a `.env`-file-sourced value (see ADR 0008) - fixed, and the full suite dropped from 76s back to ~3s. Phase 5 not started.**
+See `PROJECT_STATUS.md`. As of this writing: **Phase 5 (Asynchronous Evaluation) implemented and live-verified end-to-end through the real containerized stack - a `/rag/ask` call writes an outbox row in the same transaction, Celery Beat's relay picks it up, the worker scores it and persists `evaluation_runs`/`evaluation_scores`, all confirmed by direct Postgres queries, not just the API response. RAGAS metrics in that run are honestly `skipped_no_credentials` (no key passed into any container). Idempotency is enforced by a real `(rag_request_id, evaluator_version)` unique constraint; crash recovery (both relay-level via `reclaim_stale_queued_events` and task-level via Celery's own retry) is covered by dedicated tests, not just asserted. Phase 6 not started.**
 
 ## Deployment scope
 

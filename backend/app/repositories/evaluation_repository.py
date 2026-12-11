@@ -19,6 +19,11 @@ class BatchSummary:
 
 
 def list_batches(session: Session) -> list[BatchSummary]:
+    """Golden-dataset batches only (Phase 3) - a Phase 5 live-request
+    evaluation (`rag_request_id` set, `dataset_version` NULL) is a single
+    one-off run against a real user question, not a dataset "batch", and
+    has no place in this listing.
+    """
     rows = session.execute(
         select(
             EvaluationRunORM.batch_id,
@@ -26,6 +31,7 @@ def list_batches(session: Session) -> list[BatchSummary]:
             func.count(EvaluationRunORM.id),
             func.min(EvaluationRunORM.started_at),
         )
+        .where(EvaluationRunORM.rag_request_id.is_(None))
         .group_by(EvaluationRunORM.batch_id, EvaluationRunORM.dataset_version)
         .order_by(func.min(EvaluationRunORM.started_at).desc())
     ).all()

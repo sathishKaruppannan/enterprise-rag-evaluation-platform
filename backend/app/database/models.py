@@ -18,6 +18,13 @@ Scoped to what each phase that's landed actually needs:
   `GeneratedResponses`/`RequestTraces` from the conceptual ER diagram are
   folded into this single row rather than separate tables, same pattern
   as `EvaluationRun` - nothing yet queries into them independently.
+- Phase 5 (async evaluation): `OutboxEvent` - the transactional-outbox
+  row written in the same commit as a `RagRequest` (ADR 0005), relayed
+  to Celery on a schedule rather than published inline from the request
+  path. `EvaluationRun` gained a nullable `rag_request_id` FK and made
+  `dataset_version`/`case_id`/`expected_response_status` nullable, since
+  a live-request evaluation (triggered by the outbox) has no golden-
+  dataset case to reference the way a Phase 3 batch run does.
 
 `Experiment`, `HumanFeedback`, `AuditLog`, etc. are added in the phase
 that actually uses them (6/8), not speculatively now; an unused table is
@@ -115,26 +122,45 @@ class DocumentChunkORM(Base):
 
 
 class EvaluationRunORM(Base):
-    """One execution of one golden-dataset case against the live RAG
-    pipeline: the question asked, what came back, and the context needed
-    to independently re-verify the scores (`EvaluationScoreORM`) later.
+    """One execution of either a golden-dataset case (Phase 3) or a live
+    `RagRequest` (Phase 5, `rag_request_id` set) against the RAG pipeline:
+    the question asked, what came back, and the context needed to
+    independently re-verify the scores (`EvaluationScoreORM`) later.
     """
 
     __tablename__ = "evaluation_runs"
+    __table_args__ = (
+        # Postgres unique constraints treat NULL as distinct from every
+        # other NULL, so this only actually constrains rows where
+        # rag_request_id is set (live-request evaluations) - golden-
+        # dataset runs (rag_request_id always NULL) are unaffected. This
+        # is the idempotency key: redelivering the same Celery task for
+        # an already-scored request must not create a duplicate run.
+        UniqueConstraint(
+            "rag_request_id", "evaluator_version", name="uq_rag_request_evaluator_version"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
-    dataset_version: Mapped[str] = mapped_column(String, nullable=False)
-    case_id: Mapped[str] = mapped_column(String, nullable=False)
+    # Golden-dataset batch runs (Phase 3) set these; a live-request
+    # evaluation (Phase 5, triggered by the outbox) has none of them -
+    # there's no dataset case, just an already-answered RagRequest.
+    dataset_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    case_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expected_response_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    rag_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("rag_requests.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     category: Mapped[str] = mapped_column(String, nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     generated_answer: Mapped[str] = mapped_column(Text, nullable=False)
     response_status: Mapped[str] = mapped_column(String, nullable=False)
-    expected_response_status: Mapped[str] = mapped_column(String, nullable=False)
     retrieved_document_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     citation_chunk_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     llm_model: Mapped[str] = mapped_column(String, nullable=False)
     embedding_model: Mapped[str] = mapped_column(String, nullable=False)
+    evaluator_version: Mapped[str] = mapped_column(String, nullable=False, default="v1")
     ragas_mode: Mapped[str] = mapped_column(
         String, nullable=False
     )  # "live" | "skipped_no_credentials"
@@ -179,6 +205,12 @@ class RagRequestORM(Base):
     llm_model: Mapped[str] = mapped_column(String, nullable=False)
     embedding_model: Mapped[str] = mapped_column(String, nullable=False)
     retrieved_document_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    # Chunk-level ids (not just document ids) so Phase 5's async
+    # evaluation worker can re-fetch the exact chunk text later via
+    # `document_chunks` for RAGAS's `retrieved_contexts` - the chunk row
+    # is immutable once ingested, so this stays accurate even if the
+    # document is later reindexed or superseded.
+    retrieved_chunk_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     citation_chunk_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -189,3 +221,35 @@ class RagRequestORM(Base):
     observability_provider: Mapped[str] = mapped_column(String, nullable=False)
     external_trace_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    outbox_events: Mapped[list[OutboxEventORM]] = relationship(
+        back_populates="rag_request", cascade="all, delete-orphan"
+    )
+
+
+class OutboxEventORM(Base):
+    """The transactional outbox (ADR 0005): written in the same commit as
+    the `RagRequest` it describes, so a crash between that commit and
+    publishing to Celery can never lose the evaluation job - the relay
+    (`app/workers/outbox_relay.py`, run on a schedule by Celery Beat)
+    finds anything still `pending` and publishes it, whenever it next runs.
+    """
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rag_request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("rag_requests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String, nullable=False, default="evaluate_rag_request")
+    # "pending" (written, not yet handed to Celery) -> "queued" (relay
+    # published it) -> "completed" | "failed" (set by the task itself,
+    # after bounded retries are exhausted for "failed").
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    rag_request: Mapped[RagRequestORM] = relationship(back_populates="outbox_events")

@@ -22,7 +22,9 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      # Host port 6380, not 6379 - this machine already runs an unrelated
+      # native Redis on 6379 for other projects; we don't touch that.
+      - "6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,7 +39,6 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/${POSTGRES_DB:-rag_eval}
-      REDIS_URL: redis://redis:6379/0
       RETRIEVAL_MODE: ${RETRIEVAL_MODE:-pgvector}
       PROVIDER_MODE: ${PROVIDER_MODE:-auto}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -59,6 +60,30 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  worker:
+    # Celery worker + beat combined in one process (`--beat`) - a
+    # deliberate local-demo simplification (no leader election needed
+    # with a single instance); this project is a portfolio/learning POC
+    # with nothing meant to run on a real server (see CLAUDE.md's
+    # Deployment scope, ADR 0009). Beat triggers the outbox relay task on
+    # a schedule; the same process then consumes the queue it just fed.
+    build:
+      context: ./backend
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--beat", "--loglevel=info"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/${POSTGRES_DB:-rag_eval}
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_EVALUATOR_MODEL: ${LLM_EVALUATOR_MODEL:-gpt-4o-mini}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres_data:

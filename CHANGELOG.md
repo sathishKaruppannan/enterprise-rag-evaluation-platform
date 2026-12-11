@@ -4,6 +4,15 @@ All notable changes to this project are recorded here, newest first.
 
 ## [Unreleased]
 
+### Phase 5 — Asynchronous Evaluation (2026-12-11)
+- Transactional outbox (ADR 0005): `OutboxEventORM` (migration `0004`) written in the same transaction as its `RagRequestORM` row.
+- `EvaluationRunORM` extended with a nullable `rag_request_id` FK + `evaluator_version`; `(rag_request_id, evaluator_version)` unique constraint is the idempotency key (Postgres treats `NULL` as distinct, so golden-dataset batch rows are unaffected).
+- `app/workers/celery_app.py` (Celery app, `task_acks_late` + `worker_prefetch_multiplier=1`, Beat schedule); `app/workers/outbox_relay.py` (`relay_pending_events`/`reclaim_stale_events` via `SELECT ... FOR UPDATE SKIP LOCKED`); `app/workers/live_evaluation.py` (Celery-free async scoring logic: `citation_validity`, `unauthorized_retrieval_rate`, RAGAS `Faithfulness`/`AnswerRelevancy` against the answer the user actually saw); `app/workers/evaluation_tasks.py` (thin task wrapper: session lifecycle, outbox transitions, bounded retry with backoff).
+- New `worker` service in `docker-compose.yml` (combined worker+beat, a deliberate local-demo simplification - see CLAUDE.md "Deployment scope").
+- 4 new tests (77 total), covering all four acceptance criteria directly: same-transaction write, crashed-relay recovery, task-level crash recovery via Celery's real retry path (`Task.apply()`, no broker needed), and redelivery not duplicating scores.
+- ADR 0009. Live-verified end-to-end through the rebuilt containerized stack, including draining a real 25-row backlog accumulated from earlier phases' tests - see `evidence/phase-5-async-evaluation-smoke-test.md`.
+- **Found and fixed a real regression**, caught by the test suite: adding live-request rows (`dataset_version=NULL`) broke the Phase 3 batch-listing endpoint, which had no filter. Fixed by scoping `evaluation_repository.list_batches()` to `rag_request_id IS NULL`.
+
 ### Phase 4 — Observability (2026-12-11)
 - `ObservabilityProvider` protocol + `SpanRecord` (`app/observability/base.py`); `noop`/`langsmith`/`langfuse`/`dual` adapters.
 - `GenerationUsage` added to the `LLMProvider` contract so real token usage flows from OpenAI through generation to the API response and persistence.

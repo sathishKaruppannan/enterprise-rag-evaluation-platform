@@ -1,23 +1,32 @@
 # Backend
 
 FastAPI application implementing the RAG pipeline, evaluation framework, and background workers.
-Status: **Phase 4 (Observability) implemented.** Persistent hybrid retrieval, document management,
-and a 100-case golden-dataset evaluation suite (deterministic + live-verified RAGAS) run against
-real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline (`RETRIEVAL_MODE=in_memory`, no
-DB needed). Every `/rag/ask` call now persists a `rag_requests` row (timing, tokens, estimated
-cost) and exports a trace via a pluggable `OBSERVABILITY_PROVIDER` (`noop` by default; `langsmith`/
-`langfuse`/`dual` implemented and unit-tested, not yet live-verified). Async workers and the
-frontend are not yet implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
+Status: **Phase 5 (Asynchronous Evaluation) implemented.** Persistent hybrid retrieval, document
+management, and a 100-case golden-dataset evaluation suite (deterministic + live-verified RAGAS)
+run against real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline
+(`RETRIEVAL_MODE=in_memory`, no DB needed). Every `/rag/ask` call persists a `rag_requests` row
+(timing, tokens, estimated cost), exports a trace via a pluggable `OBSERVABILITY_PROVIDER` (`noop`
+by default; `langsmith`/`langfuse`/`dual` implemented and unit-tested, not yet live-verified), and
+writes a transactional outbox event in the same commit - a Celery worker/beat process picks it up,
+re-scores the answer with reference-free deterministic + RAGAS metrics, and persists the result,
+idempotently and with crash recovery at both the relay and task level (see `app/workers/`). The
+frontend is not yet implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
 
 ## Quickstart
 
 ### Option A: full stack via Docker Compose (recommended)
 
 ```bash
-docker compose up -d --build       # from the repo root - postgres, redis, api
+docker compose up -d --build       # from the repo root - postgres, redis, api, worker
 docker compose exec api alembic upgrade head
 curl -X POST http://localhost:8000/api/v1/documents -H "X-API-Key: dev-local-key"  # ingest the corpus
 ```
+
+The `worker` service runs Celery (worker + beat combined, a deliberate local-demo
+simplification - see ADR 0009) and asynchronously scores every `/rag/ask` request within a few
+seconds via the transactional outbox pattern (ADR 0005); `docker compose logs -f worker` to watch
+it. It needs no setup beyond the compose stack itself - there's no separate "Option B" path for
+it, since this project never deploys Celery to a real server (CLAUDE.md "Deployment scope").
 
 ### Option B: backend only, against a local Postgres
 
@@ -73,10 +82,33 @@ Every `/rag/ask` call persists a `rag_requests` row regardless of which provider
 `select * from rag_requests order by created_at desc limit 1;` to inspect the most recent one.
 A DB or telemetry failure never fails the request (`tests/unit/test_rag_ask_resilience.py`).
 
+### Asynchronous evaluation (Celery worker)
+
+Every `/rag/ask` call also writes an `outbox_events` row in the same transaction as its
+`rag_requests` row (ADR 0005). With the `worker` service running (Docker Compose), Celery Beat
+relays pending events every 5s and the worker scores them with reference-free metrics
+(`citation_validity`, `unauthorized_retrieval_rate`, RAGAS `Faithfulness`/`AnswerRelevancy`):
+
+```bash
+docker compose logs -f worker   # watch it pick up and score requests in real time
+```
+
+```sql
+select oe.status, er.ragas_mode from outbox_events oe
+  join evaluation_runs er on er.rag_request_id = oe.rag_request_id
+  order by oe.created_at desc limit 5;
+```
+
+To run the worker without Docker (e.g. for local debugging against `uv run uvicorn`):
+
+```bash
+uv run celery -A app.workers.celery_app worker --beat --loglevel=info
+```
+
 ## Running tests
 
 ```bash
-uv run pytest          # 57 tests always run network/infra-free; 16 more run for real
+uv run pytest          # 57 tests always run network/infra-free; 20 more run for real
                         # against Postgres if `docker compose up -d postgres` is running,
                         # and skip cleanly (not fail) otherwise
 uv run ruff check .
@@ -99,7 +131,7 @@ uv run mypy app
 | `app/rag/embeddings/` | Not used - the embedding provider abstraction lives in `app/providers/` alongside the LLM provider abstraction instead | — |
 | `app/rag/retrieval/` | In-memory cosine similarity (`in_memory.py`, Phase 1) and persistent pgvector + full-text hybrid retrieval via Reciprocal Rank Fusion (`pgvector_retriever.py`, Phase 2); selected via `RETRIEVAL_MODE` behind the shared `Retriever` protocol (`base.py`) | Phase 1–2 |
 | `app/database/` | SQLAlchemy `Base`, ORM models (`Document`/`DocumentVersion`/`DocumentChunk`), engine/session factory with pgvector type registration | Phase 2 |
-| `app/repositories/` | Query layer over the ORM models: natural-key lookups, eligibility filtering (status/dates/access classification), semantic + keyword search queries | Phase 2 |
+| `app/repositories/` | Query layer over the ORM models: natural-key lookups, eligibility filtering (status/dates/access classification), semantic + keyword search queries; `outbox_repository.py` (claim/reclaim/complete/fail, `SELECT ... FOR UPDATE SKIP LOCKED`) added Phase 5 | Phase 2, 5 |
 | `app/rag/generation/` | Grounded answer generation, structured output validation, abstention/escalation logic | Phase 1 |
 | `app/evaluation/ragas/` | `adapter.py`: RAGAS v0.4 collections API over Faithfulness/ContextPrecision/ContextRecall/AnswerRelevancy/FactualCorrectness; lazy-imports the heavy dependency tree only with credentials | Phase 3 |
 | `app/evaluation/deterministic/` | `metrics.py`: Precision@K, Recall@K, MRR, nDCG@K, citation validity, required/forbidden claim coverage ("numeric policy accuracy"), abstention accuracy, unauthorized-retrieval rate - all zero-API-call | Phase 3 |
@@ -109,8 +141,8 @@ uv run mypy app
 | `app/observability/` | `base.py` (`ObservabilityProvider`, `SpanRecord`); `noop.py`/`langsmith.py`/`langfuse.py`/`dual.py` adapters (verified against installed SDK type stubs via mypy, see ADR 0008); `pricing.py` hand-maintained model pricing | Phase 4 |
 | `app/guardrails/` | Input validation, PII redaction, prompt-injection defenses, citation verification | Phase 1 (basic) → Phase 8 (full) |
 | `app/providers/` | `base.py` protocols (`GenerationUsage` added Phase 4); `openai_provider.py` (live, verified against current SDK docs, now reports token usage); `mock_provider.py` (deterministic, network-free) | Phase 1 |
-| `app/workers/` | Celery app + tasks (evaluation worker, outbox processor) | Phase 5 |
-| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores. `0003`: rag_requests | Phase 2–4 |
+| `app/workers/` | `celery_app.py` (app + Beat schedule); `outbox_relay.py` (claim/reclaim periodic tasks); `live_evaluation.py` (Celery-free async scoring logic, idempotent on `(rag_request_id, evaluator_version)`); `evaluation_tasks.py` (the Celery task: session lifecycle, retry, dead-letter) | Phase 5 |
+| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores. `0003`: rag_requests. `0004`: outbox_events + live-evaluation support on evaluation_runs/rag_requests | Phase 2–5 |
 | `tests/unit`, `tests/integration`, `tests/evaluation`, `tests/security`, `tests/e2e` | Test suites per spec testing strategy | Phase 1 onward |
 
 See `../IMPLEMENTATION_PLAN.md` for full phase definitions and acceptance criteria.

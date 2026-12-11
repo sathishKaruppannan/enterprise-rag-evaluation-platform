@@ -11,6 +11,7 @@ from app.core.security import require_api_key
 from app.guardrails.input_validation import validate_question
 from app.observability.base import ObservabilityProvider, SpanRecord
 from app.observability.pricing import estimate_generation_cost_usd
+from app.repositories.outbox_repository import create_outbox_event
 from app.repositories.rag_request_repository import create_rag_request, set_external_trace_id
 from app.schemas.rag import RagAskRequest, RagAskResponse
 from app.services.rag_service import RagService
@@ -56,7 +57,7 @@ def ask(
     )
 
     try:
-        create_rag_request(
+        rag_request = create_rag_request(
             session,
             request_id=response.request_id,
             question=question,
@@ -67,6 +68,7 @@ def ask(
             llm_model=settings.llm_generation_model,
             embedding_model=settings.embedding_model,
             retrieved_document_ids=[c.chunk.document_id for c in retrieved],
+            retrieved_chunk_ids=[c.chunk.chunk_id for c in retrieved],
             citation_chunk_ids=[c.chunk_id for c in response.citations],
             prompt_tokens=telemetry.usage.prompt_tokens,
             completion_tokens=telemetry.usage.completion_tokens,
@@ -77,9 +79,18 @@ def ask(
             observability_provider=observability_provider.name,
             external_trace_id=None,
         )
+        # Written in the same transaction as the row above, and committed
+        # together right after - this is what makes the outbox pattern
+        # transactional (ADR 0005): a crash after this commit can never
+        # lose the evaluation job, and a crash before it never queues a
+        # job for a request that doesn't durably exist yet.
+        create_outbox_event(session, rag_request_id=rag_request.id)
     except Exception:
-        logger.warning("Failed to build rag_requests row - request is unaffected.", exc_info=True)
-    _best_effort_commit(session, what="rag_requests row")
+        logger.warning(
+            "Failed to build rag_requests row or outbox event - request is unaffected.",
+            exc_info=True,
+        )
+    _best_effort_commit(session, what="rag_requests row and outbox event")
 
     try:
         trace_id = observability_provider.record_request_trace(

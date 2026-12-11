@@ -25,6 +25,7 @@ dependencies = [
     # public API itself, not just incidentally through ragas.
     "langsmith>=0.16,<0.17",
     "langfuse>=5.3,<6",
+    "celery[redis]>=5.5,<6",
 ]
 
 [dependency-groups]

@@ -13,6 +13,7 @@ from app.database.models import (  # noqa: F401 - import registers models on Bas
     DocumentVersionORM,
     EvaluationRunORM,
     EvaluationScoreORM,
+    OutboxEventORM,
     RagRequestORM,
 )
 

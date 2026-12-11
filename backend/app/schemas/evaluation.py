@@ -37,12 +37,17 @@ class EvaluationBatchResponse(BaseModel):
 
 class EvaluationRunDetail(BaseModel):
     run_id: UUID
-    case_id: str
+    # Nullable because `EvaluationRunORM` also covers Phase 5 live-request
+    # runs, which have no golden-dataset case to reference - this endpoint
+    # only ever returns golden-dataset batch results, where both are
+    # always populated in practice, but the type reflects the real,
+    # now-optional ORM column rather than asserting non-null.
+    case_id: str | None
     category: str
     question: str
     generated_answer: str
     response_status: str
-    expected_response_status: str
+    expected_response_status: str | None
     scores: list[MetricScoreView]
 
 

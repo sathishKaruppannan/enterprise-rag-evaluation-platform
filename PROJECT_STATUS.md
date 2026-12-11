@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 2026-12-11
-**Current phase:** Phase 4 — Observability — **implemented; `noop` path live-verified through the real containerized stack, LangSmith/Langfuse unit-verified only (no credentials available)**
+**Current phase:** Phase 5 — Asynchronous Evaluation — **implemented and live-verified end-to-end through the real containerized stack (outbox → Celery Beat relay → worker → scores), including a drained real backlog; RAGAS metrics in this run are honestly `skipped_no_credentials` (no key in any container)**
 
 ## Phase Progress
 
@@ -12,7 +12,7 @@
 | 2 — Persistent RAG and Document Management | Implemented — verified against real Postgres/pgvector via Docker Compose; live-verified retrieval as part of the Phase 3 live smoke test (see Known Limitations: a real retrieval-tuning gap was found, not hidden) |
 | 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset; RAGAS live-verified on a 5-case sample with a real OpenAI key (user's own, local-only, never committed) |
 | 4 — Observability | Implemented — `noop` provider and `rag_requests` persistence live-verified through the real containerized stack; LangSmith/Langfuse adapters verified via mypy against installed SDK type stubs and monkeypatched unit tests, but not against either platform's real API (no credentials available) |
-| 5 — Asynchronous Evaluation | Not started |
+| 5 — Asynchronous Evaluation | Implemented — outbox + Celery worker/beat live-verified through the real containerized stack; local-only by design, never deployed as a server (see Deployment scope in `CLAUDE.md`) |
 | 6 — Experimentation and Regression | Not started |
 | 7 — Frontend Dashboard | Not started |
 | 8 — Security and Reliability | Not started |
@@ -29,16 +29,16 @@
 - [x] 7. Deterministic evaluation works without external AI credentials. *(full FR-06 metric set: Precision/Recall@K, MRR, nDCG, citation validity, claim coverage, abstention accuracy, unauthorized-retrieval rate - verified against the real 100-case dataset)*
 - [~] 8. LangSmith integration implemented and tested. *(adapter implemented, unit-tested against monkeypatched SDK classes verified via mypy's installed type stubs; no real LangSmith account available to confirm a trace actually appears in the UI)*
 - [~] 9. Langfuse integration implemented and tested. *(same status as LangSmith - implemented and unit-verified, not live-verified)*
-- [ ] 10. Asynchronous evaluation works.
-- [ ] 11. Evaluation jobs support retry and idempotency.
+- [x] 10. Asynchronous evaluation works. *(transactional outbox + Celery worker/beat, live-verified end-to-end through the real containerized stack - `evidence/phase-5-async-evaluation-smoke-test.md`)*
+- [x] 11. Evaluation jobs support retry and idempotency. *(`task_acks_late` + Celery's own retry path tested via `.apply()`; idempotency enforced by a real `(rag_request_id, evaluator_version)` unique constraint, not just app-level check-before-insert)*
 - [ ] 12. Experiments can compare RAG configurations.
 - [ ] 13. Regression checks can block degraded candidates.
 - [ ] 14. Dashboard displays actual persisted results.
 - [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 73/73 passing with Postgres up, 57/73 passing + 16 skipping cleanly without it; frontend doesn't exist yet)*
+- [~] 16. Automated tests pass. *(backend: 77/77 passing with Postgres up, 57/77 passing + 20 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [x] 19. Execution evidence is reproducible. *(four mocked smoke tests, Phases 1-4, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
+- [x] 19. Execution evidence is reproducible. *(five mocked smoke tests, Phases 1-5, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -213,7 +213,47 @@ Key decisions made this phase:
   (deliberately, fail-fast on misconfiguration), distinct from the "never fail a request at
   runtime" guarantee that already-running traffic gets.
 
-## Known Limitations (as of Phase 4)
+## Phase 5 Summary
+
+Delivered: `OutboxEventORM` (migration `0004_outbox_events.py`) written in the same transaction
+as its `RagRequestORM` row (`app/api/v1/rag.py`'s `ask()`, via
+`app/repositories/outbox_repository.py`); `EvaluationRunORM` extended with a nullable
+`rag_request_id` FK + `evaluator_version`, with a `(rag_request_id, evaluator_version)` unique
+constraint as the idempotency key (relying on Postgres treating `NULL` as distinct, so golden-
+dataset batch rows are unaffected); `app/workers/celery_app.py` (Celery app, `task_acks_late` +
+`worker_prefetch_multiplier=1`, Beat schedule); `app/workers/outbox_relay.py` (Beat-scheduled
+`relay_pending_events`/`reclaim_stale_events`, using `SELECT ... FOR UPDATE SKIP LOCKED`);
+`app/workers/live_evaluation.py` (the actual scoring logic as a plain, Celery-free async function —
+reference-free metrics only: `citation_validity`, `unauthorized_retrieval_rate`, RAGAS
+`Faithfulness`/`AnswerRelevancy` — re-scores the answer the user actually saw, never re-runs
+generation); `app/workers/evaluation_tasks.py` (the thin Celery task wrapper: session lifecycle,
+outbox status transitions, bounded retry with backoff); new `worker` service in
+`docker-compose.yml` (combined worker+beat process, a deliberate local-demo simplification);
+4 new tests (77 total); ADR 0009; live-verified end-to-end through the rebuilt containerized
+stack, including draining a real 25-row backlog accumulated from earlier phases' integration
+tests (`evidence/phase-5-async-evaluation-smoke-test.md`).
+
+A real regression was caught and fixed by the full test suite, not found manually: adding
+live-request rows (`dataset_version=NULL`) to `evaluation_runs` broke the Phase 3 batch-listing
+endpoint, which had no filter and tried to return a `NULL` into a non-nullable API schema field.
+Fixed by scoping `evaluation_repository.list_batches()` to `rag_request_id IS NULL` - live
+requests aren't "batches" and don't belong in that listing. See ADR 0009.
+
+Key decisions made this phase:
+- Idempotency is enforced by a real database unique constraint, not just an application-level
+  check-before-insert - the check is a fast path to avoid redundant RAGAS cost, the constraint is
+  what actually prevents a duplicate row if two attempts race past it.
+- The Celery task is a thin wrapper around a plain `async` business-logic function
+  (`live_evaluation.py`) with no Celery imports - this is what let the acceptance criteria
+  (crash recovery, idempotent redelivery) be tested directly via `Task.apply()` without a running
+  broker, verified empirically (not assumed) that `self.retry()` inside `.apply()` re-invokes the
+  task body synchronously rather than requiring a real sleep/redelivery cycle.
+- Worker and Beat run as one combined process locally (`celery ... worker --beat`) - correct for
+  "demonstrate the pattern locally," wrong for a real deployment (Beat must be a singleton); not
+  built out further since this project never deploys Celery to a real server (CLAUDE.md
+  "Deployment scope").
+
+## Known Limitations (as of Phase 5)
 
 - Neither LangSmith nor Langfuse has been verified against a real account - both adapters are
   implemented and unit-tested (via mypy-verified, monkeypatched SDK calls), but no real trace has
@@ -232,13 +272,17 @@ Key decisions made this phase:
   distinguish a claim from its negation - a known, accepted trade-off of lexical matching.
 - The access-classification ceiling remains a single explicit retrieval-layer parameter, not
   wired to authenticated identity/roles - full RBAC is Phase 8.
-- Dependency versions in ADR 0003 are current as of Dec 2026 research; will be re-verified again
-  when Phase 5 adds Celery/Redis to the dependency set.
+- Phase 5's async evaluation has not been verified with real RAGAS credentials in the worker
+  container - every score in the live smoke test is `skipped_no_credentials`, same open item as
+  LangSmith/Langfuse above.
+- Celery worker and Beat run as one combined local process, not independently scalable services -
+  acceptable because this project never deploys Celery to a real server.
+- No stress test of concurrent relay/worker processes racing on the same outbox row -
+  `FOR UPDATE SKIP LOCKED` is the standard mechanism for this, but it wasn't specifically
+  load-tested here.
 
 ## Next Step
 
-Phase 5 (Asynchronous Evaluation: Celery worker, transactional outbox, idempotent retry) is
-scoped in `IMPLEMENTATION_PLAN.md` but not started - already clarified as a local-only,
-`docker compose`-demonstrated feature, not something meant to run on a real server (per the
-user's direction during Phase 3). Awaiting direction on whether to proceed, and whether to supply
-LangSmith/Langfuse credentials first for a live observability smoke test.
+Phase 6 (Experimentation and Regression) is scoped in `IMPLEMENTATION_PLAN.md` but not started.
+Also open: whether to supply LangSmith/Langfuse/worker-container RAGAS credentials for a live
+observability/evaluation smoke test.
