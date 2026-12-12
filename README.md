@@ -1,7 +1,7 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 6 (Experimentation and Regression) implemented.** Grounded generation with
-validated citations runs over a 17-document synthetic underwriting corpus, against either real
+**Status: Phase 7 (Frontend Dashboard) implemented.** Grounded generation with validated
+citations runs over a 17-document synthetic underwriting corpus, against either real
 PostgreSQL + pgvector hybrid retrieval or the Phase 1 in-memory baseline, behind either
 deterministic mock providers (default, no credentials) or live OpenAI providers. A 100-case golden
 evaluation dataset is scored by a full deterministic-metrics suite and by RAGAS (both live-verified
@@ -9,13 +9,17 @@ with a real OpenAI key on a small sample). Every `/rag/ask` call persists a `rag
 exports a trace to a pluggable observability provider (`noop` by default; LangSmith/Langfuse
 implemented and unit-tested, not yet verified against either platform's real API), and writes a
 transactional outbox event in the same commit - a Celery worker/beat process relays and scores it
-asynchronously, idempotently and with crash recovery at both the relay and task level. On top of
-that, named experiments (a config override run against the golden dataset) can be compared through
-a three-rule regression gate - absolute floors, relative regression vs. baseline, and per-category
+asynchronously, idempotently and with crash recovery at both the relay and task level. Named
+experiments (a config override run against the golden dataset) can be compared through a
+three-rule regression gate - absolute floors, relative regression vs. baseline, and per-category
 high-risk floors that block a release even if its overall average improves - live-verified against
 the full 100-case dataset, including a real caught regression and a genuine, reported finding that
-the mock LLM provider has no real prompt-injection defense. The dashboard is not yet built - see
-`PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
+the mock LLM provider has no real prompt-injection defense. A React + TypeScript dashboard now
+covers all of the above (Overview, RAG Playground, Evaluation Results, Experiment Comparison,
+Trace Explorer, Dataset Management, Human Review) reading live from this API - see
+`frontend/README.md` and `docs/adr/0011-frontend-stack-and-verification-limits.md` for what was
+and wasn't possible to verify about it in this environment (no browser-automation tool was
+available to this agent).
 
 ## Purpose
 
@@ -49,7 +53,7 @@ Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL + pgvecto
 
 ```text
 backend/        FastAPI app, RAG pipeline, evaluation framework, workers (Phase 1+)
-frontend/       React dashboard (Phase 7+)
+frontend/       React dashboard (Phase 7)
 data/           Synthetic policy documents and golden evaluation dataset (Phase 1-3)
 scripts/        Operational CLI scripts (Phase 2+)
 infrastructure/ Optional Terraform/AWS deployment (Phase 9, optional)
@@ -70,10 +74,12 @@ curl -X POST http://localhost:8000/api/v1/rag/ask -H "Content-Type: application/
   -H "X-API-Key: dev-local-key" -d '{"question": "Can an inactive dealer submit a loan application?"}'
 ```
 
-Runs with zero external credentials (deterministic mock providers) by default - PostgreSQL/Redis
-are the only required infrastructure, both via Docker Compose. See `backend/README.md` for the
-backend-only quickstart (no Docker, point at your own Postgres), test commands, and how to switch
-to live OpenAI providers. The frontend is not yet implemented (Phase 7+).
+Then open the dashboard at `http://localhost:5173`. Runs with zero external credentials
+(deterministic mock providers) by default - PostgreSQL/Redis are the only required
+infrastructure, all via Docker Compose. See `backend/README.md` for the backend-only quickstart
+(no Docker, point at your own Postgres), test commands, and how to switch to live OpenAI
+providers; see `frontend/README.md` for running the dashboard standalone against a backend
+running elsewhere.
 
 ## Status / Roadmap
 
@@ -81,19 +87,29 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 
 ## Known Limitations
 
-No frontend yet. Neither LangSmith nor Langfuse has been verified against a real account
-(adapters are implemented and unit-tested, not live-verified); the async worker has the same gap
-for RAGAS (every score in the live smoke tests is `skipped_no_credentials` - no key was passed
-into any container). Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON
-(spec FR-01) are deferred until real documents in those formats exist. Deterministic
-claim-coverage metrics use literal substring matching and can't distinguish a claim from its
-negation (see `docs/learning/deterministic-metrics.md`). Celery worker and Beat run as one
-combined local process, not independently scalable services - by design, since this project never
-deploys Celery to a real server. **A real, live-verified finding from Phase 6: the mock LLM
-provider has no genuine prompt-injection defense or unanswerable-question judgment** - every
-mock-provider configuration tested, including the unmodified baseline, fails the regression gate's
-high-risk-category floor on those two categories; live-LLM verification of this is the single most
-consequential open item right now. Two of the eight spec §13 Required Experiments (chunking
+**The frontend was built and verified only as far as this environment allows - no
+browser-automation or screenshot tool was available to the agent that built it.** Type-checking,
+production build, lint, unit tests, a real CORS preflight, and the full golden-path *data* flow
+(ask → citations → trigger eval → view results → create/run/compare experiments → regression
+gate status) were all verified against the live backend. Actual browser rendering was not - see
+`docs/adr/0011-frontend-stack-and-verification-limits.md` and
+`evidence/phase-7-frontend-smoke-test.md` before trusting this beyond what was actually checked.
+Dataset Management is read-only (no add/version yet); Human Review logs who reviewed something,
+with no correctness-grading workflow yet.
+
+Neither LangSmith nor Langfuse has been verified against a real account (adapters are implemented
+and unit-tested, not live-verified); the async worker has the same gap for RAGAS (every score in
+the live smoke tests is `skipped_no_credentials` - no key was passed into any container).
+Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON (spec FR-01) are
+deferred until real documents in those formats exist. Deterministic claim-coverage metrics use
+literal substring matching and can't distinguish a claim from its negation (see
+`docs/learning/deterministic-metrics.md`). Celery worker and Beat run as one combined local
+process, not independently scalable services - by design, since this project never deploys Celery
+to a real server. **A real, live-verified finding from Phase 6: the mock LLM provider has no
+genuine prompt-injection defense or unanswerable-question judgment** - every mock-provider
+configuration tested, including the unmodified baseline, fails the regression gate's
+high-risk-category floor on those two categories; live-LLM verification of this is the single
+most consequential open item right now. Two of the eight spec §13 Required Experiments (chunking
 strategy, prompt variation) weren't run - no configurable knob exists for either yet. See
 `PROJECT_STATUS.md` for the full, continuously updated list of what is and isn't verified -
 forthcoming phases are tracked there honestly rather than claimed ahead of being true.

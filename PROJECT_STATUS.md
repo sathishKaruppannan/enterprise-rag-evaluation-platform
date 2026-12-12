@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 2026-12-12
-**Current phase:** Phase 6 — Experimentation and Regression — **implemented and live-verified end-to-end through the real containerized stack; all three acceptance criteria hold under both a synthetic fixture and a real 100-case dataset run; two real bugs found and fixed along the way (a container path bug, a threshold-calibration gap), plus a genuine, live-verified finding that the mock LLM provider has no real prompt-injection defense or unanswerable-question judgment**
+**Current phase:** Phase 7 — Frontend Dashboard — **implemented; all 7 pages read live from the backend API with no hardcoded numbers, and the full golden-path data flow was verified end-to-end against the live backend. Important caveat: this agent has no browser-automation/screenshot tool in this environment, so actual browser rendering was never checked - the dev server was left running for a human to verify visually. See ADR 0011 and the Phase 7 evidence file before trusting this beyond what was actually verified.**
 
 ## Phase Progress
 
@@ -14,7 +14,7 @@
 | 4 — Observability | Implemented — `noop` provider and `rag_requests` persistence live-verified through the real containerized stack; LangSmith/Langfuse adapters verified via mypy against installed SDK type stubs and monkeypatched unit tests, but not against either platform's real API (no credentials available) |
 | 5 — Asynchronous Evaluation | Implemented — outbox + Celery worker/beat live-verified through the real containerized stack; local-only by design, never deployed as a server (see Deployment scope in `CLAUDE.md`) |
 | 6 — Experimentation and Regression | Implemented — experiment framework + regression gate live-verified through the real containerized stack against the full 100-case dataset; 2 of 8 required experiments (chunking strategy, prompt variation) not run - no configurable knob exists for either, honestly documented rather than retrofitted |
-| 7 — Frontend Dashboard | Not started |
+| 7 — Frontend Dashboard | Implemented — all 7 pages read live from the backend API; the full golden-path data flow was verified against the live backend, but actual browser rendering was not (no browser-automation tool available) - see ADR 0011 |
 | 8 — Security and Reliability | Not started |
 | 9 — Deployment and Portfolio Readiness | Not started |
 
@@ -33,12 +33,12 @@
 - [x] 11. Evaluation jobs support retry and idempotency. *(`task_acks_late` + Celery's own retry path tested via `.apply()`; idempotency enforced by a real `(rag_request_id, evaluator_version)` unique constraint, not just app-level check-before-insert)*
 - [x] 12. Experiments can compare RAG configurations. *(`POST /experiments/compare`, live-verified: top_k/retrieval-mode/model comparisons run for real against the full 100-case dataset - `evidence/phase-6-experiments-smoke-test.md`)*
 - [x] 13. Regression checks can block degraded candidates. *(three-rule gate - absolute/relative/high-risk-category - proven both by a synthetic "improved average, failed hard gate" fixture and by a real `retrieval_top_k=1` regression caught live via `recall_at_k`/`ndcg_at_k`)*
-- [ ] 14. Dashboard displays actual persisted results.
+- [~] 14. Dashboard displays actual persisted results. *(all 7 pages read live from the API - verified via the backend data flow and source-transform checks; actual browser rendering not verified in this environment, see ADR 0011)*
 - [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 93/93 passing with Postgres up, 66/93 passing + 27 skipping cleanly without it; frontend doesn't exist yet)*
+- [~] 16. Automated tests pass. *(backend: 104/104 passing with Postgres up, 73/104 passing + 31 skipping cleanly without it; frontend: `tsc -b`/`vite build`/`oxlint` clean, 6 Vitest unit tests passing - no browser-rendering tests exist)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [x] 19. Execution evidence is reproducible. *(six mocked smoke tests, Phases 1-6, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
+- [x] 19. Execution evidence is reproducible. *(seven mocked smoke tests, Phases 1-7, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -309,7 +309,53 @@ Key decisions made this phase:
   recorded on their runs before computing anything - a mismatch is rejected (400), never silently
   compared.
 
-## Known Limitations (as of Phase 6)
+## Phase 7 Summary
+
+Delivered: a React 19 + TypeScript + Vite dashboard (`frontend/`) with all 7 planned pages -
+Overview, RAG Playground, Evaluation Results, Experiment Comparison, Trace Explorer, Dataset
+Management, Human Review - each reading live from the backend API with no hardcoded demo numbers.
+Backend additions to support it: CORS middleware (`CORS_ORIGINS` setting); `GET/POST
+/rag-requests` + `GET /rag-requests/{id}` + `POST /rag-requests/{id}/review` (migration `0006`
+adds `reviewed_at`/`reviewed_by`); `GET /datasets` + `GET /datasets/{version}/cases` (read-only
+over the file-based golden dataset). 11 new backend tests (104 total). A hand-written `fetch`
+client and hand-written TypeScript types mirroring the Pydantic schemas field-for-field (no
+codegen, no axios); TanStack Query hooks per backend router; a new `frontend` service in
+`docker-compose.yml`. ADR 0011; `evidence/phase-7-frontend-smoke-test.md`.
+
+**Verification limits, stated plainly rather than glossed over:** this agent has no
+browser-automation or screenshot tool in this environment. What was verified: `tsc -b` (strict),
+`vite build`, `oxlint` (0 warnings), 6 Vitest unit tests, every page's source transforming
+cleanly through the real Vite dev server, a real CORS preflight against the live backend, and the
+full golden-path *data* flow (ask → citations persisted → appears in Trace Explorer's list →
+trigger an evaluation batch → view results → create/run two experiments → compare through the
+regression gate, reproducing Phase 6's real caught regression) driven directly against the live
+backend with the exact shapes the frontend's code assumes. What was **not** verified: that the
+React app actually renders without a runtime error in a real browser, or anything about how it
+looks. The dev server was left running (`docker compose up -d --build frontend`, at
+`http://localhost:5173`) for a human to do that walkthrough - no screenshots were produced for
+this phase, which the acceptance criteria call for; this is a handoff, not a completed item.
+
+Three real dependency-compatibility bugs were found and fixed while setting up the frontend
+toolchain, each by actually running the command and reading the real error, not by predicting
+from a changelog (full detail in ADR 0011): Vite 8's default `rolldown` bundler's native binding
+failed to install under this machine's Node version (pinned to Vite 6, which still uses Rollup);
+`oxlint`'s Node floor was raised past this machine's version in a recent release (pinned to the
+last compatible `1.15.0`); `jsdom@31`'s dependency chain hit a real ESM/CJS `require()`
+incompatibility unrelated to Node version (pinned to `jsdom@26`).
+
+Key decisions made this phase:
+- Hand-written types/client over codegen - 20 endpoints by hand is less effort than wiring up and
+  maintaining an OpenAPI-codegen step, and a renamed backend field becomes a compile error at the
+  exact call site instead of a silently-stale generated file.
+- Dataset Management is read-only this phase (the Phase 0 scaffold described "add/version" too) -
+  the dataset is deliberately file-based; live editing would mean moving it into the database
+  first, a real feature not required by this phase's actual acceptance criteria.
+- Human Review logs who reviewed something (`reviewed_by` free text) and when - no
+  correctness-grading or correction workflow yet; full identity is Phase 8's RBAC.
+- No UI component library - plain CSS, ~200 lines. Seven pages with tables/forms/one chart don't
+  need a design system.
+
+## Known Limitations (as of Phase 7)
 
 - Neither LangSmith nor Langfuse has been verified against a real account - both adapters are
   implemented and unit-tested (via mypy-verified, monkeypatched SDK calls), but no real trace has
@@ -351,10 +397,21 @@ Key decisions made this phase:
 - Regression gate thresholds (`app/evaluation/regression/thresholds.py`) are "starting targets"
   (spec FR-10) calibrated against this project's own mock-provider baseline, not against any real
   production traffic, which doesn't exist here.
+- **The frontend's actual browser rendering has never been checked** - no browser-automation or
+  screenshot tool was available in this environment. Everything data-layer-related was verified
+  against the live backend (see Phase 7 Summary above), but whether the React app renders without
+  a console error, and what it actually looks like, is unverified. The dev server was left
+  running at `http://localhost:5173` specifically so this can be checked by a human.
+- Dataset Management (frontend) is read-only - no add/version of golden-dataset cases through the
+  dashboard yet, since the dataset is deliberately file-based.
+- Human Review (frontend) only logs who reviewed a request and when - no correctness-grading or
+  correction workflow.
 
 ## Next Step
 
-Phase 7 (Frontend Dashboard) is scoped in `IMPLEMENTATION_PLAN.md` but not started. Also open:
-whether to supply LangSmith/Langfuse/worker-container RAGAS credentials for a live
-observability/evaluation smoke test - this would also be the way to find out whether Phase 6's
-mock-provider abstention finding (above) is specific to the mock path or a deeper issue.
+Phase 8 (Security and Reliability) is scoped in `IMPLEMENTATION_PLAN.md` but not started. Also
+open: a human visually confirming the Phase 7 dashboard actually renders correctly in a browser
+(the dev server is running at `http://localhost:5173`); whether to supply
+LangSmith/Langfuse/worker-container RAGAS credentials for a live observability/evaluation smoke
+test - this would also be the way to find out whether Phase 6's mock-provider abstention finding
+is specific to the mock path or a deeper issue.

@@ -93,5 +93,27 @@ services:
       redis:
         condition: service_healthy
 
+  frontend:
+    # Dev server, not a production build (frontend/Dockerfile) - same
+    # local-demo simplification as the worker service. VITE_API_BASE_URL
+    # stays http://localhost:8000 (not http://api:8000): the browser, not
+    # this container, makes the actual fetch() calls, so it needs the
+    # host-mapped port.
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api/v1
+      VITE_API_KEY: ${RAG_API_KEY:-dev-local-key}
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/tests:/app/tests
+      - ./frontend/index.html:/app/index.html
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:

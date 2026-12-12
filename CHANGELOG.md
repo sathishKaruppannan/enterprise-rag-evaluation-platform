@@ -4,6 +4,15 @@ All notable changes to this project are recorded here, newest first.
 
 ## [Unreleased]
 
+### Phase 7 — Frontend Dashboard (2026-12-12)
+- `frontend/`: React 19 + TypeScript + Vite dashboard, all 7 planned pages (Overview, RAG Playground, Evaluation Results, Experiment Comparison, Trace Explorer, Dataset Management, Human Review), each reading live from the backend API - no hardcoded demo numbers.
+- Hand-written `fetch` client (`src/api/client.ts`) and hand-written TypeScript types mirroring backend Pydantic schemas field-for-field (no codegen, no axios); one TanStack Query hook file per backend router.
+- Backend additions to support the dashboard: CORS middleware (`CORS_ORIGINS` setting); `GET/POST /rag-requests`, `GET /rag-requests/{id}`, `POST /rag-requests/{id}/review` (migration `0006` adds `reviewed_at`/`reviewed_by`); `GET /datasets`, `GET /datasets/{version}/cases` (read-only over the file-based golden dataset). 11 new backend tests (104 total).
+- New `frontend` service in `docker-compose.yml` (dev-server image, same local-demo simplification as the `worker` service).
+- ADR 0011; `evidence/phase-7-frontend-smoke-test.md`. Full golden-path data flow (ask → citations → trigger eval → view results → create/run/compare experiments → regression gate status) verified end-to-end against the live backend.
+- **Three real dependency-compatibility bugs found and fixed**, each by actually running the command on this machine: Vite 8's default `rolldown` bundler failed to install its native binding under this Node version (pinned to Vite 6); `oxlint`'s Node floor was raised past this machine's version in a recent release (pinned to `1.15.0`); `jsdom@31`'s dependency chain hit a real ESM/CJS `require()` incompatibility (pinned to `jsdom@26`).
+- **Stated plainly, not glossed over**: this agent has no browser-automation or screenshot tool in this environment, so actual browser rendering was never checked, and no screenshots exist for this phase despite the acceptance criteria calling for them. The dev server was left running for a human to verify visually.
+
 ### Phase 6 — Experimentation and Regression (2026-12-12)
 - `ExperimentORM` (migration `0005`): stores only the `Settings` fields actually overridden; nullable `EvaluationRunORM.experiment_id` FK tags which experiment (if any) produced a batch run, rather than a parallel results schema.
 - `app/rag/factory.py`: provider/retriever construction extracted from `app/main.py` so the app's startup singleton and every experiment run share one construction path.

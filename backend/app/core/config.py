@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     # "already evaluated" (app/workers/evaluation_tasks.py).
     evaluator_version: str = "v1"
 
+    # Comma-separated origins the dashboard (Phase 7) is served from - the
+    # Vite dev server's default port locally, overridden in docker-compose
+    # for the containerized frontend. A plain comma-separated string, not
+    # list[str], sidesteps pydantic-settings parsing an env var as JSON.
+    cors_origins: str = "http://localhost:5173"
+
 
 def get_settings() -> Settings:
     return Settings()

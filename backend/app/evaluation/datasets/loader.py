@@ -52,6 +52,18 @@ class GoldenDataset:
         return result
 
 
+def list_available_versions(datasets_dir: Path) -> list[str]:
+    """Phase 7's Dataset Management page needs to know what versions
+    exist before loading one - globs `golden_v*.json` rather than
+    hardcoding "1.0", so a future `golden_v2.0.json` shows up with no
+    code change.
+    """
+    versions = []
+    for path in sorted(Path(datasets_dir).glob("golden_v*.json")):
+        versions.append(path.stem.removeprefix("golden_v"))
+    return versions
+
+
 def load_dataset(path: Path) -> GoldenDataset:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     cases = [

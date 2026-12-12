@@ -32,6 +32,12 @@ Scoped to what each phase that's landed actually needs:
   nullable `EvaluationRun.experiment_id` FK rather than a parallel
   results schema - comparing two experiments is just aggregating two
   sets of already-shaped rows (`app/evaluation/experiments/comparison.py`).
+- Phase 7 (frontend dashboard): `RagRequest` gained `reviewed_at`/
+  `reviewed_by` for the Human Review page - a free-text label, not a real
+  authenticated user (full identity/RBAC is Phase 8). The golden dataset
+  stays file-based as noted above; the dashboard's Dataset Management
+  page is read-only for this phase, not the live-editing UI that would
+  have justified moving it into the database.
 
 `HumanFeedback`, `AuditLog`, etc. are added in the phase that actually
 uses them (8), not speculatively now; an unused table is dead weight,
@@ -266,6 +272,11 @@ class RagRequestORM(Base):
     observability_provider: Mapped[str] = mapped_column(String, nullable=False)
     external_trace_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Phase 7's Human Review page: a free-text reviewer label, not a real
+    # authenticated user - full identity/RBAC is Phase 8. `reviewed_at`
+    # set means "a human looked at this," nothing stronger.
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
     outbox_events: Mapped[list[OutboxEventORM]] = relationship(
         back_populates="rag_request", cascade="all, delete-orphan"
