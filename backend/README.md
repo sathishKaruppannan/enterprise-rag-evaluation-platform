@@ -1,16 +1,20 @@
 # Backend
 
 FastAPI application implementing the RAG pipeline, evaluation framework, and background workers.
-Status: **Phase 5 (Asynchronous Evaluation) implemented.** Persistent hybrid retrieval, document
-management, and a 100-case golden-dataset evaluation suite (deterministic + live-verified RAGAS)
-run against real PostgreSQL+pgvector, alongside the Phase 1 in-memory baseline
-(`RETRIEVAL_MODE=in_memory`, no DB needed). Every `/rag/ask` call persists a `rag_requests` row
-(timing, tokens, estimated cost), exports a trace via a pluggable `OBSERVABILITY_PROVIDER` (`noop`
-by default; `langsmith`/`langfuse`/`dual` implemented and unit-tested, not yet live-verified), and
-writes a transactional outbox event in the same commit - a Celery worker/beat process picks it up,
-re-scores the answer with reference-free deterministic + RAGAS metrics, and persists the result,
-idempotently and with crash recovery at both the relay and task level (see `app/workers/`). The
-frontend is not yet implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
+Status: **Phase 6 (Experimentation and Regression) implemented.** Persistent hybrid retrieval,
+document management, and a 100-case golden-dataset evaluation suite (deterministic +
+live-verified RAGAS) run against real PostgreSQL+pgvector, alongside the Phase 1 in-memory
+baseline (`RETRIEVAL_MODE=in_memory`, no DB needed). Every `/rag/ask` call persists a
+`rag_requests` row, exports a trace via a pluggable `OBSERVABILITY_PROVIDER` (`noop` by default;
+`langsmith`/`langfuse`/`dual` implemented and unit-tested, not yet live-verified), and writes a
+transactional outbox event in the same commit - a Celery worker/beat process picks it up,
+re-scores the answer with reference-free deterministic + RAGAS metrics, idempotently and with
+crash recovery at both the relay and task level (`app/workers/`). On top of that, named
+experiments (a `Settings` config override run against the golden dataset) can be compared through
+a three-rule regression gate - absolute floors, relative regression vs. baseline, and
+per-category high-risk floors that block independently of the overall average
+(`app/evaluation/regression/`, `app/services/experiment_service.py`). The frontend is not yet
+implemented - see `IMPLEMENTATION_PLAN.md` at the repo root.
 
 ## Quickstart
 
@@ -105,10 +109,37 @@ To run the worker without Docker (e.g. for local debugging against `uv run uvico
 uv run celery -A app.workers.celery_app worker --beat --loglevel=info
 ```
 
+### Experiments and the regression gate
+
+```bash
+# Create and run an experiment (a Settings override against the golden dataset)
+curl -X POST http://localhost:8000/api/v1/experiments -H "X-API-Key: dev-local-key" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "top_k=10", "config": {"retrieval_top_k": 10}, "dataset_version": "1.0"}'
+curl -X POST http://localhost:8000/api/v1/experiments/<id>/run -H "X-API-Key: dev-local-key" \
+  -H "Content-Type: application/json" -d '{}'
+
+# Compare two completed experiments through the regression gate
+curl -X POST http://localhost:8000/api/v1/experiments/compare -H "X-API-Key: dev-local-key" \
+  -H "Content-Type: application/json" \
+  -d '{"baseline_experiment_id": "<id>", "candidate_experiment_id": "<id>"}'
+
+# Or from a CI step / the CLI - exits 1 if blocked, 2 if the two can't be compared at all
+uv run python ../scripts/check_regression.py --baseline-id <uuid> --candidate-id <uuid>
+```
+
+Comparing two experiments run against different `dataset_version`/`split`/`evaluator_version`
+values is rejected (400), never silently compared. Only `Settings` fields listed in
+`app/schemas/experiment.py:ExperimentConfig` can be overridden per experiment (an explicit
+allowlist, not an arbitrary passthrough). Regression thresholds
+(`app/evaluation/regression/thresholds.py`) are "starting targets" calibrated against this
+project's own mock-provider baseline - see ADR 0010 before assuming they mean anything against a
+real model's output.
+
 ## Running tests
 
 ```bash
-uv run pytest          # 57 tests always run network/infra-free; 20 more run for real
+uv run pytest          # 66 tests always run network/infra-free; 27 more run for real
                         # against Postgres if `docker compose up -d postgres` is running,
                         # and skip cleanly (not fail) otherwise
 uv run ruff check .
@@ -125,24 +156,25 @@ uv run mypy app
 | `app/api/v1/` | Versioned REST routers (documents, rag, evaluations, datasets, experiments, observability, feedback) | Phase 1–7 incrementally |
 | `app/domain/` | Framework-free domain models and business rules (underwriting policy concepts) | Phase 1 |
 | `app/schemas/` | Pydantic v2 request/response schemas | Phase 1 |
-| `app/services/` | `rag_service.py` (Phase 1, extended Phase 4 with `RequestTelemetry`/`ask_with_telemetry`), `document_service.py` ingest/reindex/deactivate (Phase 2), `evaluation_service.py` orchestrating retrieval → generation → both metric families → persistence (Phase 3) | Phase 1–4 |
+| `app/services/` | `rag_service.py` (Phase 1, extended Phase 4 with `RequestTelemetry`/`ask_with_telemetry`), `document_service.py` ingest/reindex/deactivate (Phase 2), `evaluation_service.py` orchestrating retrieval → generation → both metric families → persistence (Phase 3), `experiment_service.py` running an experiment and comparing two through the regression gate (Phase 6) | Phase 1–6 |
 | `app/rag/ingestion/` | Document parsing + content hashing. **Markdown/TXT with YAML frontmatter only** - PDF/JSON (spec FR-01) deferred until real documents in those formats exist, documented as a known limitation rather than half-implemented | Phase 2 |
 | `app/rag/chunking/` | Markdown-section splitting (`sectioning.py`). Configurable fixed-size/overlap chunking is a larger feature deliberately deferred - see its docstring | Phase 1–2 |
 | `app/rag/embeddings/` | Not used - the embedding provider abstraction lives in `app/providers/` alongside the LLM provider abstraction instead | — |
 | `app/rag/retrieval/` | In-memory cosine similarity (`in_memory.py`, Phase 1) and persistent pgvector + full-text hybrid retrieval via Reciprocal Rank Fusion (`pgvector_retriever.py`, Phase 2); selected via `RETRIEVAL_MODE` behind the shared `Retriever` protocol (`base.py`) | Phase 1–2 |
+| `app/rag/factory.py` | `build_providers`/`build_retriever` - provider/retriever construction extracted from `app/main.py` so the app's startup singleton and every Phase 6 experiment run share one construction path instead of two that could drift | Phase 6 |
 | `app/database/` | SQLAlchemy `Base`, ORM models (`Document`/`DocumentVersion`/`DocumentChunk`), engine/session factory with pgvector type registration | Phase 2 |
-| `app/repositories/` | Query layer over the ORM models: natural-key lookups, eligibility filtering (status/dates/access classification), semantic + keyword search queries; `outbox_repository.py` (claim/reclaim/complete/fail, `SELECT ... FOR UPDATE SKIP LOCKED`) added Phase 5 | Phase 2, 5 |
+| `app/repositories/` | Query layer over the ORM models: natural-key lookups, eligibility filtering (status/dates/access classification), semantic + keyword search queries; `outbox_repository.py` (Phase 5, `SELECT ... FOR UPDATE SKIP LOCKED`); `experiment_repository.py` (Phase 6) | Phase 2, 5, 6 |
 | `app/rag/generation/` | Grounded answer generation, structured output validation, abstention/escalation logic | Phase 1 |
 | `app/evaluation/ragas/` | `adapter.py`: RAGAS v0.4 collections API over Faithfulness/ContextPrecision/ContextRecall/AnswerRelevancy/FactualCorrectness; lazy-imports the heavy dependency tree only with credentials | Phase 3 |
 | `app/evaluation/deterministic/` | `metrics.py`: Precision@K, Recall@K, MRR, nDCG@K, citation validity, required/forbidden claim coverage ("numeric policy accuracy"), abstention accuracy, unauthorized-retrieval rate - all zero-API-call | Phase 3 |
 | `app/evaluation/datasets/` | `loader.py`: loads `data/datasets/golden_v*.json`. Dataset itself is file-based, not DB-backed - see `app/database/models.py` | Phase 3 |
-| `app/evaluation/experiments/` | Experiment configuration, execution, comparison | Phase 6 |
-| `app/evaluation/regression/` | Quality-gate thresholds, regression report, CLI exit codes | Phase 6 |
+| `app/evaluation/experiments/` | `comparison.py`: pure, DB-free aggregation of `EvaluationScoreORM`-shaped rows into per-metric means, overall and per-category (`Protocol`-typed, unit-tested with plain dataclasses) | Phase 6 |
+| `app/evaluation/regression/` | `thresholds.py` (starting-target floors, calibrated against this project's mock-provider baseline - ADR 0010); `gate.py` (absolute/relative/high-risk-category rules, pure functions) | Phase 6 |
 | `app/observability/` | `base.py` (`ObservabilityProvider`, `SpanRecord`); `noop.py`/`langsmith.py`/`langfuse.py`/`dual.py` adapters (verified against installed SDK type stubs via mypy, see ADR 0008); `pricing.py` hand-maintained model pricing | Phase 4 |
 | `app/guardrails/` | Input validation, PII redaction, prompt-injection defenses, citation verification | Phase 1 (basic) → Phase 8 (full) |
 | `app/providers/` | `base.py` protocols (`GenerationUsage` added Phase 4); `openai_provider.py` (live, verified against current SDK docs, now reports token usage); `mock_provider.py` (deterministic, network-free) | Phase 1 |
 | `app/workers/` | `celery_app.py` (app + Beat schedule); `outbox_relay.py` (claim/reclaim periodic tasks); `live_evaluation.py` (Celery-free async scoring logic, idempotent on `(rag_request_id, evaluator_version)`); `evaluation_tasks.py` (the Celery task: session lifecycle, retry, dead-letter) | Phase 5 |
-| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores. `0003`: rag_requests. `0004`: outbox_events + live-evaluation support on evaluation_runs/rag_requests | Phase 2–5 |
+| `alembic/` | `0001`: documents/document_versions/document_chunks, `vector` extension, HNSW + GIN indexes. `0002`: evaluation_runs/evaluation_scores. `0003`: rag_requests. `0004`: outbox_events + live-evaluation support. `0005`: experiments + evaluation_runs.experiment_id | Phase 2–6 |
 | `tests/unit`, `tests/integration`, `tests/evaluation`, `tests/security`, `tests/e2e` | Test suites per spec testing strategy | Phase 1 onward |
 
 See `../IMPLEMENTATION_PLAN.md` for full phase definitions and acceptance criteria.

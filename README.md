@@ -1,18 +1,21 @@
 # Enterprise RAG Evaluation & Observability Platform
 
-**Status: Phase 5 (Asynchronous Evaluation) implemented.** Grounded generation with validated
-citations runs over a 17-document synthetic underwriting corpus, against either real PostgreSQL +
-pgvector hybrid retrieval or the Phase 1 in-memory baseline, behind either deterministic mock
-providers (default, no credentials) or live OpenAI providers. A 100-case golden evaluation dataset
-is scored by a full deterministic-metrics suite and by RAGAS (both live-verified with a real
-OpenAI key on a small sample). Every `/rag/ask` call persists a `rag_requests` row, exports a trace
-to a pluggable observability provider (`noop` by default; LangSmith/Langfuse implemented and
-unit-tested, not yet verified against either platform's real API), and writes a transactional
-outbox event in the same commit - a Celery worker/beat process (`docker compose`'s `worker`
-service) relays and scores it asynchronously (reference-free deterministic + RAGAS metrics),
-idempotently and with crash recovery at both the relay and task level, live-verified end-to-end
-through the real containerized stack. The dashboard is not yet built - see `PROJECT_STATUS.md` and
-`IMPLEMENTATION_PLAN.md`.
+**Status: Phase 6 (Experimentation and Regression) implemented.** Grounded generation with
+validated citations runs over a 17-document synthetic underwriting corpus, against either real
+PostgreSQL + pgvector hybrid retrieval or the Phase 1 in-memory baseline, behind either
+deterministic mock providers (default, no credentials) or live OpenAI providers. A 100-case golden
+evaluation dataset is scored by a full deterministic-metrics suite and by RAGAS (both live-verified
+with a real OpenAI key on a small sample). Every `/rag/ask` call persists a `rag_requests` row,
+exports a trace to a pluggable observability provider (`noop` by default; LangSmith/Langfuse
+implemented and unit-tested, not yet verified against either platform's real API), and writes a
+transactional outbox event in the same commit - a Celery worker/beat process relays and scores it
+asynchronously, idempotently and with crash recovery at both the relay and task level. On top of
+that, named experiments (a config override run against the golden dataset) can be compared through
+a three-rule regression gate - absolute floors, relative regression vs. baseline, and per-category
+high-risk floors that block a release even if its overall average improves - live-verified against
+the full 100-case dataset, including a real caught regression and a genuine, reported finding that
+the mock LLM provider has no real prompt-injection defense. The dashboard is not yet built - see
+`PROJECT_STATUS.md` and `IMPLEMENTATION_PLAN.md`.
 
 ## Purpose
 
@@ -79,15 +82,19 @@ See `PROJECT_STATUS.md` for the current phase and Definition-of-Done checklist, 
 ## Known Limitations
 
 No frontend yet. Neither LangSmith nor Langfuse has been verified against a real account
-(adapters are implemented and unit-tested, not live-verified); the Phase 5 async worker has the
-same gap for RAGAS (every score in the live smoke test is `skipped_no_credentials` - no key was
-passed into the worker container). Document ingestion only parses Markdown/TXT with YAML
-frontmatter - PDF/JSON (spec FR-01) are deferred until real documents in those formats exist.
-Deterministic claim-coverage metrics use literal substring matching and can't distinguish a claim
-from its negation (see `docs/learning/deterministic-metrics.md`). A real retrieval-tuning gap
-between mock and live embeddings was found in Phase 3's live smoke test and is still open
-(Phase 6 scope). Celery worker and Beat run as one combined local process, not independently
-scalable services - by design, since this project never deploys Celery to a real server. See
+(adapters are implemented and unit-tested, not live-verified); the async worker has the same gap
+for RAGAS (every score in the live smoke tests is `skipped_no_credentials` - no key was passed
+into any container). Document ingestion only parses Markdown/TXT with YAML frontmatter - PDF/JSON
+(spec FR-01) are deferred until real documents in those formats exist. Deterministic
+claim-coverage metrics use literal substring matching and can't distinguish a claim from its
+negation (see `docs/learning/deterministic-metrics.md`). Celery worker and Beat run as one
+combined local process, not independently scalable services - by design, since this project never
+deploys Celery to a real server. **A real, live-verified finding from Phase 6: the mock LLM
+provider has no genuine prompt-injection defense or unanswerable-question judgment** - every
+mock-provider configuration tested, including the unmodified baseline, fails the regression gate's
+high-risk-category floor on those two categories; live-LLM verification of this is the single most
+consequential open item right now. Two of the eight spec §13 Required Experiments (chunking
+strategy, prompt variation) weren't run - no configurable knob exists for either yet. See
 `PROJECT_STATUS.md` for the full, continuously updated list of what is and isn't verified -
 forthcoming phases are tracked there honestly rather than claimed ahead of being true.
 

@@ -25,10 +25,17 @@ Scoped to what each phase that's landed actually needs:
   `dataset_version`/`case_id`/`expected_response_status` nullable, since
   a live-request evaluation (triggered by the outbox) has no golden-
   dataset case to reference the way a Phase 3 batch run does.
+- Phase 6 (experimentation and regression): `Experiment` - a named RAG
+  configuration (an override dict of `Settings` fields such as
+  `retrieval_top_k`) run once against a golden-dataset split. Its results
+  are ordinary `EvaluationRun`/`EvaluationScore` rows, tagged via a new
+  nullable `EvaluationRun.experiment_id` FK rather than a parallel
+  results schema - comparing two experiments is just aggregating two
+  sets of already-shaped rows (`app/evaluation/experiments/comparison.py`).
 
-`Experiment`, `HumanFeedback`, `AuditLog`, etc. are added in the phase
-that actually uses them (6/8), not speculatively now; an unused table is
-dead weight, not architecture.
+`HumanFeedback`, `AuditLog`, etc. are added in the phase that actually
+uses them (8), not speculatively now; an unused table is dead weight,
+not architecture.
 """
 
 from __future__ import annotations
@@ -152,6 +159,13 @@ class EvaluationRunORM(Base):
     rag_request_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("rag_requests.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    # Set when this run is part of a Phase 6 experiment (a golden-dataset
+    # batch run under a specific config override) rather than a plain
+    # Phase 3 batch or a Phase 5 live-request evaluation - both of those
+    # leave this NULL.
+    experiment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiments.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     category: Mapped[str] = mapped_column(String, nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     generated_answer: Mapped[str] = mapped_column(Text, nullable=False)
@@ -172,6 +186,7 @@ class EvaluationRunORM(Base):
     scores: Mapped[list[EvaluationScoreORM]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
     )
+    experiment: Mapped[ExperimentORM | None] = relationship(back_populates="runs")
 
 
 class EvaluationScoreORM(Base):
@@ -191,6 +206,36 @@ class EvaluationScoreORM(Base):
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     run: Mapped[EvaluationRunORM] = relationship(back_populates="scores")
+
+
+class ExperimentORM(Base):
+    """A named RAG configuration (Phase 6) run once against a golden-
+    dataset split. `config` stores only the `Settings` fields actually
+    overridden (e.g. `{"retrieval_top_k": 10}`) - everything else comes
+    from the application's normal defaults, so a row never goes stale
+    just because an unrelated default changed elsewhere.
+
+    One experiment = at most one run (`status` moves pending -> running ->
+    completed/failed; re-running requires creating a new experiment row) -
+    simpler than supporting an experiment/run 1:N history before anything
+    actually needs it.
+    """
+
+    __tablename__ = "experiments"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    dataset_version: Mapped[str] = mapped_column(String, nullable=False)
+    split: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending")
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    runs: Mapped[list[EvaluationRunORM]] = relationship(back_populates="experiment")
 
 
 class RagRequestORM(Base):

@@ -4,6 +4,15 @@ All notable changes to this project are recorded here, newest first.
 
 ## [Unreleased]
 
+### Phase 6 — Experimentation and Regression (2026-12-12)
+- `ExperimentORM` (migration `0005`): stores only the `Settings` fields actually overridden; nullable `EvaluationRunORM.experiment_id` FK tags which experiment (if any) produced a batch run, rather than a parallel results schema.
+- `app/rag/factory.py`: provider/retriever construction extracted from `app/main.py` so the app's startup singleton and every experiment run share one construction path.
+- `app/evaluation/regression/{thresholds,gate}.py`: three independent, all-blocking rule families - absolute floors, relative regression vs. baseline, and per-category high-risk floors evaluated independently of the overall average.
+- `app/services/experiment_service.py` (`create_experiment`/`run_experiment`/`compare_experiments`); `POST/GET /experiments`, `POST /{id}/run`, `GET /{id}/results`, `POST /compare`; `scripts/check_regression.py` (nonzero exit on a blocked gate).
+- 13 new tests (93 total, 6 of them pure-function regression-gate tests with no DB). ADR 0010. Live-verified end-to-end through the real containerized stack against the full 100-case dataset, running 6 of the 8 spec §13 Required Experiments for real - see `evidence/phase-6-experiments-smoke-test.md`.
+- **Found and fixed two real bugs** by actually running the container rather than trusting local test runs: `Settings.datasets_dir` never got the container-path override `POLICIES_DIR` got in Phase 2 (meaning `/evaluations` had silently never worked through the containerized API before now); the first regression-simulation attempt didn't move any gated metric, fixed by switching the degraded config and adding `recall_at_k`/`ndcg_at_k` to the gate.
+- **A genuine, unflattering finding reported as-is**: every mock-provider configuration tested, including the unmodified baseline, fails the high-risk gate on `prompt_injection_security`/`unanswerable_question` abstention accuracy - `MockLLMProvider` has no real prompt-injection defense or unanswerable-question judgment. Documented, not smoothed over; see ADR 0010 and the evidence file.
+
 ### Phase 5 — Asynchronous Evaluation (2026-12-11)
 - Transactional outbox (ADR 0005): `OutboxEventORM` (migration `0004`) written in the same transaction as its `RagRequestORM` row.
 - `EvaluationRunORM` extended with a nullable `rag_request_id` FK + `evaluator_version`; `(rag_request_id, evaluator_version)` unique constraint is the idempotency key (Postgres treats `NULL` as distinct, so golden-dataset batch rows are unaffected).

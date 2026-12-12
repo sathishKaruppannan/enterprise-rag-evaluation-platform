@@ -43,11 +43,19 @@ services:
       PROVIDER_MODE: ${PROVIDER_MODE:-auto}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       RAG_API_KEY: ${RAG_API_KEY:-dev-local-key}
-      # Settings.policies_dir is computed relative to the backend package's
-      # own location, which differs between local dev (repo_root/data) and
-      # this image's layout (WORKDIR /app, data mounted at /app/data) -
-      # override explicitly rather than relying on the computed default.
+      # Settings.policies_dir/datasets_dir are computed relative to the
+      # backend package's own location, which differs between local dev
+      # (repo_root/data) and this image's layout (WORKDIR /app, data
+      # mounted at /app/data) - override explicitly rather than relying
+      # on the computed default. datasets_dir's equivalent override was
+      # missed in Phase 2 (only policies_dir was fixed then) - caught in
+      # Phase 6 when /experiments/{id}/run was exercised against the real
+      # container for the first time and failed with "No dataset found",
+      # which is also what silently made /evaluations broken in the
+      # container all along, undetected because every prior phase only
+      # ever exercised it via `uv run`/pytest outside the container.
       POLICIES_DIR: /app/data/policies
+      DATASETS_DIR: /app/data/datasets
     volumes:
       - ./data:/app/data:ro
     depends_on:

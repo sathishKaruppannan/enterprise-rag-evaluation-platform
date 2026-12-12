@@ -52,7 +52,11 @@ class EvaluationService:
         self._settings = settings
 
     async def evaluate_case(
-        self, case: EvaluationCase, *, batch_id: uuid.UUID
+        self,
+        case: EvaluationCase,
+        *,
+        batch_id: uuid.UUID,
+        experiment_id: uuid.UUID | None = None,
     ) -> CaseEvaluationResult:
         started_at = datetime.now(UTC)
         response, retrieved = self._rag_service.ask_with_context(case.question)
@@ -87,6 +91,7 @@ class EvaluationService:
         run = EvaluationRunORM(
             id=uuid.uuid4(),
             batch_id=batch_id,
+            experiment_id=experiment_id,
             dataset_version=case.dataset_version,
             case_id=case.id,
             category=case.category,
@@ -142,8 +147,11 @@ class EvaluationService:
         )
 
     async def evaluate_cases(
-        self, cases: list[EvaluationCase]
+        self, cases: list[EvaluationCase], *, experiment_id: uuid.UUID | None = None
     ) -> tuple[uuid.UUID, list[CaseEvaluationResult]]:
         batch_id = uuid.uuid4()
-        results = [await self.evaluate_case(case, batch_id=batch_id) for case in cases]
+        results = [
+            await self.evaluate_case(case, batch_id=batch_id, experiment_id=experiment_id)
+            for case in cases
+        ]
         return batch_id, results

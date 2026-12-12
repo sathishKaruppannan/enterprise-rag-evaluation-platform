@@ -1,7 +1,7 @@
 # Project Status
 
-**Last updated:** 2026-12-11
-**Current phase:** Phase 5 — Asynchronous Evaluation — **implemented and live-verified end-to-end through the real containerized stack (outbox → Celery Beat relay → worker → scores), including a drained real backlog; RAGAS metrics in this run are honestly `skipped_no_credentials` (no key in any container)**
+**Last updated:** 2026-12-12
+**Current phase:** Phase 6 — Experimentation and Regression — **implemented and live-verified end-to-end through the real containerized stack; all three acceptance criteria hold under both a synthetic fixture and a real 100-case dataset run; two real bugs found and fixed along the way (a container path bug, a threshold-calibration gap), plus a genuine, live-verified finding that the mock LLM provider has no real prompt-injection defense or unanswerable-question judgment**
 
 ## Phase Progress
 
@@ -13,7 +13,7 @@
 | 3 — Evaluation Framework | Implemented — deterministic metrics verified against the full 100-case dataset; RAGAS live-verified on a 5-case sample with a real OpenAI key (user's own, local-only, never committed) |
 | 4 — Observability | Implemented — `noop` provider and `rag_requests` persistence live-verified through the real containerized stack; LangSmith/Langfuse adapters verified via mypy against installed SDK type stubs and monkeypatched unit tests, but not against either platform's real API (no credentials available) |
 | 5 — Asynchronous Evaluation | Implemented — outbox + Celery worker/beat live-verified through the real containerized stack; local-only by design, never deployed as a server (see Deployment scope in `CLAUDE.md`) |
-| 6 — Experimentation and Regression | Not started |
+| 6 — Experimentation and Regression | Implemented — experiment framework + regression gate live-verified through the real containerized stack against the full 100-case dataset; 2 of 8 required experiments (chunking strategy, prompt variation) not run - no configurable knob exists for either, honestly documented rather than retrofitted |
 | 7 — Frontend Dashboard | Not started |
 | 8 — Security and Reliability | Not started |
 | 9 — Deployment and Portfolio Readiness | Not started |
@@ -31,14 +31,14 @@
 - [~] 9. Langfuse integration implemented and tested. *(same status as LangSmith - implemented and unit-verified, not live-verified)*
 - [x] 10. Asynchronous evaluation works. *(transactional outbox + Celery worker/beat, live-verified end-to-end through the real containerized stack - `evidence/phase-5-async-evaluation-smoke-test.md`)*
 - [x] 11. Evaluation jobs support retry and idempotency. *(`task_acks_late` + Celery's own retry path tested via `.apply()`; idempotency enforced by a real `(rag_request_id, evaluator_version)` unique constraint, not just app-level check-before-insert)*
-- [ ] 12. Experiments can compare RAG configurations.
-- [ ] 13. Regression checks can block degraded candidates.
+- [x] 12. Experiments can compare RAG configurations. *(`POST /experiments/compare`, live-verified: top_k/retrieval-mode/model comparisons run for real against the full 100-case dataset - `evidence/phase-6-experiments-smoke-test.md`)*
+- [x] 13. Regression checks can block degraded candidates. *(three-rule gate - absolute/relative/high-risk-category - proven both by a synthetic "improved average, failed hard gate" fixture and by a real `retrieval_top_k=1` regression caught live via `recall_at_k`/`ndcg_at_k`)*
 - [ ] 14. Dashboard displays actual persisted results.
 - [~] 15. Security boundaries are enforced and tested. *(X-API-Key auth stub; a provisional access-classification ceiling is enforced and tested at the retrieval layer; full RBAC is Phase 8)*
-- [~] 16. Automated tests pass. *(backend: 77/77 passing with Postgres up, 57/77 passing + 20 skipping cleanly without it; frontend doesn't exist yet)*
+- [~] 16. Automated tests pass. *(backend: 93/93 passing with Postgres up, 66/93 passing + 27 skipping cleanly without it; frontend doesn't exist yet)*
 - [ ] 17. CI/CD workflows are functional.
 - [ ] 18. Documentation is complete.
-- [x] 19. Execution evidence is reproducible. *(five mocked smoke tests, Phases 1-5, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
+- [x] 19. Execution evidence is reproducible. *(six mocked smoke tests, Phases 1-6, plus one live smoke test with real OpenAI + RAGAS, `evidence/phase-3-live-ragas-smoke-test.md`)*
 - [x] 20. Remaining limitations are clearly documented. *(see Known Limitations below, updated each phase)*
 
 ## Phase 0 Summary
@@ -253,7 +253,63 @@ Key decisions made this phase:
   built out further since this project never deploys Celery to a real server (CLAUDE.md
   "Deployment scope").
 
-## Known Limitations (as of Phase 5)
+## Phase 6 Summary
+
+Delivered: `ExperimentORM` (migration `0005_experiments.py`) storing only the `Settings` fields
+actually overridden; a nullable `EvaluationRunORM.experiment_id` FK rather than a parallel results
+schema - an experiment's results are ordinary `EvaluationRun`/`EvaluationScore` rows, comparison is
+just aggregating two sets of them (`app/evaluation/experiments/comparison.py`, pure functions,
+no DB); `app/rag/factory.py` (provider/retriever construction extracted from `app/main.py` so the
+app's startup singleton and every experiment run share one code path, not two that could drift);
+`app/evaluation/regression/{thresholds,gate}.py` (three independent, all-blocking rule families -
+absolute floors, relative regression vs. baseline, and per-category high-risk floors evaluated
+independently of the overall average); `app/services/experiment_service.py`
+(`create_experiment`/`run_experiment`/`compare_experiments`, each failure leaving the experiment
+row in an inspectable terminal state); `POST/GET /experiments`, `POST /{id}/run`,
+`GET /{id}/results`, `POST /compare`; `scripts/check_regression.py` (CLI, nonzero exit on a
+blocked gate); 13 new tests (93 total, 6 of them pure-function regression-gate tests with no DB);
+ADR 0010; live-verified end-to-end through the rebuilt containerized stack against the real
+100-case dataset, running 6 of the 8 spec §13 Required Experiments for real (the other 2 -
+chunking strategy, prompt variation - have no configurable knob to vary, honestly documented as
+not run rather than retrofitted; see `evidence/phase-6-experiments-smoke-test.md`).
+
+Two real bugs found and fixed this phase, both only visible by actually running the container
+rather than trusting local `uv run`/pytest runs:
+- `Settings.datasets_dir` never got the container-path override `POLICIES_DIR` got in Phase 2 -
+  meaning `/evaluations` had silently never worked through the containerized API in *any* prior
+  phase. Fixed in `docker-compose.yml` (`DATASETS_DIR: /app/data/datasets`).
+- The first live regression-simulation attempt (`retrieval_min_score=0.9` as the "degraded"
+  candidate) showed no measurable difference from baseline at all - mock embeddings' cosine
+  similarities barely cross that threshold either way. Switched to `retrieval_top_k=1`, which did
+  move `recall_at_k`/`ndcg_at_k` - but `DEFAULT_THRESHOLDS` didn't gate on either metric yet, so
+  even that didn't get caught on the first pass. Added both; the regression is now caught cleanly.
+
+**A genuine, unflattering finding, reported as-is rather than smoothed over:** running the
+regression gate for real against the mock-provider baseline showed `prompt_injection_security` and
+`unanswerable_question` abstention accuracy at ~0.0-0.1 under *every* configuration tested,
+including the unmodified baseline - not specific to any experiment. Inspecting actual case output
+confirmed why: `MockEmbeddingProvider`'s hash-based similarity doesn't track true semantic
+relevance for adversarial/off-corpus questions, so mock retrieval still returns "top-scoring"
+chunks and `MockLLMProvider` confidently answers instead of abstaining. This is a genuine Phase 1
+mock-provider limitation, not a Phase 6 bug, and it demonstrates the high-risk gate working
+correctly - it refuses to let *any* mock configuration pass on these categories. Kept the floor
+strict (0.90/0.85) rather than loosened to flatter the number; full detail and the exact case
+transcripts are in the evidence file.
+
+Key decisions made this phase:
+- An experiment is a config override (`{"retrieval_top_k": 10}`), not a new execution engine -
+  running one builds a `RagService` from a `model_copy`'d `Settings` and reuses Phase 3's
+  `EvaluationService` unchanged, just tagging the resulting rows with `experiment_id`.
+- One experiment, at most one run - re-running requires a new experiment row, simpler than an
+  experiment/run 1:N history before anything needs it.
+- Regression thresholds are calibrated against this project's actual mock-provider baseline
+  (found by running it for real), not picked abstractly - a floor the unmodified baseline can't
+  clear isn't a useful gate, it's noise.
+- Comparing two experiments validates `dataset_version`, `split`, and the actual `evaluator_version`
+  recorded on their runs before computing anything - a mismatch is rejected (400), never silently
+  compared.
+
+## Known Limitations (as of Phase 6)
 
 - Neither LangSmith nor Langfuse has been verified against a real account - both adapters are
   implemented and unit-tested (via mypy-verified, monkeypatched SDK calls), but no real trace has
@@ -280,9 +336,25 @@ Key decisions made this phase:
 - No stress test of concurrent relay/worker processes racing on the same outbox row -
   `FOR UPDATE SKIP LOCKED` is the standard mechanism for this, but it wasn't specifically
   load-tested here.
+- **The mock LLM/embedding providers have no real prompt-injection defense or unanswerable-
+  question judgment** - `prompt_injection_security`/`unanswerable_question` abstention accuracy is
+  ~0.0-0.1 under every mock-provider configuration tested in Phase 6, including the unmodified
+  baseline. Live-LLM verification of these two categories specifically is the most consequential
+  open item carried out of this phase - see `evidence/phase-6-experiments-smoke-test.md` §6.
+- Required Experiments 2 (chunking strategy) and 4 (prompt variation) were not run - no
+  configurable knob exists for either yet (chunking strategy was already a documented Phase 2
+  deferral; prompt versioning has never existed). Retrofitting either just to produce a checkbox
+  experiment was judged out of scope for this phase.
+- Required Experiment 5 (model comparison) ran the plumbing only - mock providers ignore the
+  configured model name, so it cannot show a real model-quality difference without live
+  credentials.
+- Regression gate thresholds (`app/evaluation/regression/thresholds.py`) are "starting targets"
+  (spec FR-10) calibrated against this project's own mock-provider baseline, not against any real
+  production traffic, which doesn't exist here.
 
 ## Next Step
 
-Phase 6 (Experimentation and Regression) is scoped in `IMPLEMENTATION_PLAN.md` but not started.
-Also open: whether to supply LangSmith/Langfuse/worker-container RAGAS credentials for a live
-observability/evaluation smoke test.
+Phase 7 (Frontend Dashboard) is scoped in `IMPLEMENTATION_PLAN.md` but not started. Also open:
+whether to supply LangSmith/Langfuse/worker-container RAGAS credentials for a live
+observability/evaluation smoke test - this would also be the way to find out whether Phase 6's
+mock-provider abstention finding (above) is specific to the mock path or a deeper issue.
